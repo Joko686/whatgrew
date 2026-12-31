@@ -3,6 +3,7 @@
 mod attribute;
 mod ledger;
 mod merge;
+mod pairs;
 mod rows;
 mod visibility;
 
