@@ -1,7 +1,9 @@
 //! Compares two trees and names the entries that explain the difference.
 
 mod attribute;
+mod ledger;
 mod merge;
+mod rows;
 
 pub use attribute::attribute;
 pub use merge::{DeltaNode, DeltaTree, Side};

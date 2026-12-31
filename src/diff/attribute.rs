@@ -1,64 +1,79 @@
-use super::{Change, ChangeKind, DeltaNode, DeltaTree, DiffOptions, Report, Scope};
-use crate::model::{Kind, RelPath};
+use std::cmp::Reverse;
 
-/// Picks the entries that explain the difference.
-///
-/// Works from the leaves up: an entry gets a row as soon as the change that no
-/// row below it explains reaches the threshold. What stays below the threshold
-/// is handed to the parent, so many small changes surface in the closest
-/// folder that holds enough of them.
+use super::ledger::{Ledger, Told, within_range};
+use super::rows::{Limits, Picked, choose};
+use super::{Change, ChangeKind, DeltaTree, DiffOptions, Report, Scope};
+use crate::model::RelPath;
+
+/// Picks the entries that explain the difference. `docs/design.md` describes
+/// the rules.
 pub fn attribute(tree: &DeltaTree, options: &DiffOptions) -> Report {
-    let nodes = &tree.nodes;
-    let min = options.min.max(1);
-    // Change at and below each node that no row explains yet.
-    let mut open: Vec<i64> = nodes.iter().map(DeltaNode::own_delta).collect();
-    let mut has_rows = vec![false; nodes.len()];
-    let mut picked = Vec::new();
-    for i in (1..nodes.len()).rev() {
-        let node = &nodes[i];
-        let parent = node.parent as usize;
-        let one_sided = node.before.is_none() || node.after.is_none();
-        let parent_one_sided = nodes[parent].before.is_none() || nodes[parent].after.is_none();
-        // A new or removed folder is one event: report it at its top.
-        let defer = one_sided && parent_one_sided && parent != 0;
-        if open[i].unsigned_abs() >= min && !defer {
-            picked.push((i, open[i], if has_rows[i] { Scope::Rest } else { Scope::Whole }));
-            has_rows[parent] = true;
-        } else {
-            open[parent] = open[parent].saturating_add(open[i]);
-            has_rows[parent] |= has_rows[i];
+    let tree = &*within_range(tree);
+    let mut ledger = Ledger::new(tree);
+    ledger.fold_events();
+
+    let limits = Limits { min: options.min, top: options.top, root: false };
+    let (mut changes, rest) = choose(ledger.nodes, &ledger.open, limits);
+    let limits = Limits { root: true, ..limits };
+    let (mut uncertain, uncertain_rest) = choose(ledger.nodes, &ledger.uncertain, limits);
+    for rows in [&mut changes, &mut uncertain] {
+        rows.sort_unstable_by_key(|&(i, delta)| (Reverse(delta.unsigned_abs()), i));
+    }
+
+    // A move changes nothing, so it only fills lines that are left over.
+    let size = |&(old, _): &(usize, usize)| ledger.nodes[old].before_total().alloc;
+    let mut moves = ledger.moves.clone();
+    moves.retain(|m| size(m) >= options.min);
+    moves.sort_unstable_by_key(|m| (Reverse(size(m)), m.0.min(m.1)));
+    moves.truncate(options.top - changes.len());
+
+    // Folders with another row somewhere below them.
+    let mut around = vec![false; ledger.nodes.len()];
+    let ends = moves.iter().flat_map(|&(old, new)| [old, new]);
+    for row in changes.iter().chain(&uncertain).map(|r| r.0).chain(ends) {
+        let mut i = row;
+        while i != 0 {
+            i = ledger.nodes[i].parent as usize;
+            if std::mem::replace(&mut around[i], true) {
+                break;
+            }
         }
     }
-    picked.sort_by_key(|&(i, delta, _)| (std::cmp::Reverse(delta.unsigned_abs()), i));
-    let elsewhere = picked.iter().skip(options.top).fold(open[0], |sum, p| sum + p.1);
-    picked.truncate(options.top);
 
-    let changes = picked.into_iter().map(|(i, delta, scope)| {
-        let node = &nodes[i];
+    let row = |&(i, delta): &Picked, told: Option<Told>| {
+        let node = &ledger.nodes[i];
         let kind = match (node.before, node.after) {
             (None, _) => ChangeKind::Appeared,
             (_, None) => ChangeKind::Vanished,
             _ if delta < 0 => ChangeKind::Shrank,
             _ => ChangeKind::Grew,
         };
+        let sides = Told { kind, before: node.before_total(), after: node.after_total() };
+        let Told { kind, before, after } = told.unwrap_or(sides);
+        let whole = !around[i] && delta == super::signed_diff(before.alloc, after.alloc);
         Change {
             path: tree.path(i),
             node: node.kind,
             kind,
-            scope,
+            scope: if whole { Scope::Whole } else { Scope::Rest },
             delta,
-            before: node.before_total(),
-            after: node.after_total(),
+            before,
+            after,
             moved_from: None::<RelPath>,
             cause: None,
         }
-    });
-    debug_assert!(nodes.first().is_none_or(|root| root.kind == Kind::Dir));
+    };
+    let moved = |&(old, new): &(usize, usize)| {
+        let total = ledger.nodes[old].before_total();
+        let told = Told { kind: ChangeKind::Appeared, before: total, after: total };
+        Change { moved_from: Some(tree.path(old)), ..row(&(new, 0), Some(told)) }
+    };
+    let explained = changes.iter().map(|r| row(r, ledger.told.get(&r.0).copied()));
     Report {
-        before: nodes[0].before_total(),
-        after: nodes[0].after_total(),
-        changes: changes.collect(),
-        uncertain: Vec::new(),
-        elsewhere,
+        before: tree.nodes[0].before_total(),
+        after: tree.nodes[0].after_total(),
+        changes: explained.chain(moves.iter().map(moved)).collect(),
+        uncertain: uncertain.iter().map(|r| row(r, None)).collect(),
+        elsewhere: rest + uncertain_rest,
     }
 }
