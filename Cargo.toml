@@ -11,6 +11,15 @@ keywords = ["disk-usage", "disk", "snapshot", "diff", "cli"]
 categories = ["command-line-utilities", "filesystem"]
 exclude = [".github/", "docs/"]
 
+# Where `cargo binstall` finds the archives of a release.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.'cfg(target_os = "windows")']
+pkg-fmt = "zip"
+
 [dependencies]
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 crossterm = "0.29"
