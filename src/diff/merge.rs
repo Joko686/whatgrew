@@ -99,6 +99,30 @@ impl DeltaTree {
         DeltaTree { nodes }
     }
 
+    /// The entries directly inside a folder.
+    pub fn children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        // Everything below the folder follows it, and nothing else in between.
+        let below = self.nodes.iter().enumerate().skip(index + 1);
+        below
+            .take_while(move |(_, n)| n.parent as usize >= index)
+            .filter(move |(_, n)| n.parent as usize == index)
+            .map(|(i, _)| i)
+    }
+
+    /// The index of an entry. A folder and a file can have the same path if one
+    /// replaced the other.
+    pub fn find(&self, path: &RelPath, kind: Kind) -> Option<usize> {
+        let mut at = 0;
+        for (depth, name) in path.0.iter().enumerate() {
+            let last = depth + 1 == path.0.len();
+            let wanted = if last { kind } else { Kind::Dir };
+            at = self
+                .children(at)
+                .find(|&i| self.nodes[i].name == *name && self.nodes[i].kind == wanted)?;
+        }
+        Some(at)
+    }
+
     pub fn path(&self, index: usize) -> RelPath {
         let mut names = Vec::new();
         let mut i = index;
@@ -185,6 +209,18 @@ mod tests {
         ];
         let expected: Vec<_> = expected.map(|(p, b, a)| (p.to_owned(), b, a)).into();
         assert_eq!(rows(&DeltaTree::merge(&old, &new)), expected);
+    }
+
+    #[test]
+    fn finds_every_entry_by_its_path() {
+        let old = tree(&[("a/x", 1), ("c", 2), ("d/e/f", 4)]);
+        let new = tree(&[("a", 8), ("b/y", 16), ("c/z", 32), ("d/e!", 64)]);
+        let merged = DeltaTree::merge(&old, &new);
+        for i in 0..merged.nodes.len() {
+            assert_eq!(merged.find(&merged.path(i), merged.nodes[i].kind), Some(i));
+        }
+        assert_eq!(merged.children(0).count(), 4);
+        assert_eq!(merged.find(&RelPath(vec!["q".into()]), Kind::Dir), None);
     }
 
     #[test]

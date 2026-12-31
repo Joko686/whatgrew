@@ -125,9 +125,10 @@ that ends within the scan root is dropped: it would be the same for every row.
 
 A wrong guess is worse than none. Broad folders such as `AppData/Local` and
 plain names such as `cache`, `build` or `target` get no guess, and only what
-Cargo puts in `target` counts. The path is all there is: a `target` folder
-cannot be recognised by what it holds, and a program told to store its data
-elsewhere is not found.
+Cargo puts in `target` counts. If the path of a row says nothing, but a single
+entry inside explains at least nine tenths of the change, the path of that entry
+is looked at. So a new `target` folder is recognised by its `debug` folder. A
+program told to store its data elsewhere is not found.
 
 A hint names the command or setting that cleans the place up, says if that
 loses something, and never suggests deleting files by hand.
