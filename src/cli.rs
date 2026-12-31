@@ -123,7 +123,7 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Copy, Debug, Args)]
+#[derive(Clone, Copy, Debug, Default, Args)]
 pub struct View {
     /// Show at most N rows
     #[arg(short = 'n', long, value_name = "N", default_value_t = 10)]
@@ -136,6 +136,10 @@ pub struct View {
     /// Print JSON
     #[arg(long)]
     pub json: bool,
+
+    /// Explain likely causes and how their owner cleans them up
+    #[arg(long)]
+    pub hints: bool,
 
     /// List every folder that could not be read
     #[arg(long)]
