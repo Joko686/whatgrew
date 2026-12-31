@@ -1,3 +1,4 @@
 /target
 *.wgs
+!/tests/fixtures/*.wgs
 .claude/
