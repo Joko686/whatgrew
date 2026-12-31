@@ -12,6 +12,7 @@ use jiff::ZonedDateTime;
 
 use crate::cli::{Action, Check, Cli, Color, Scan, View};
 use crate::diff::{Comparison, DiffOptions};
+use crate::interrupt::Shield;
 use crate::model::Snapshot;
 use crate::report::{self, Style};
 use crate::scan::{Progress, ScanOptions, canonical_root, scan};
@@ -165,6 +166,7 @@ fn watch(args: Check) -> Result<ExitCode> {
 
 fn spawn(command: &[OsString]) -> Result<std::process::ExitStatus> {
     let failed = |e| Error::io("run", Path::new(&command[0]), e);
+    let _shield = Shield::raise();
     std::process::Command::new(&command[0]).args(&command[1..]).status().map_err(failed)
 }
 

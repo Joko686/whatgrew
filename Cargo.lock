@@ -726,6 +726,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "unicode-width",
  "windows-sys 0.61.2",
