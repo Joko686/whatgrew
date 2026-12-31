@@ -1,0 +1,58 @@
+name: Demo
+
+# Draws the images in the README from real output. It runs here and not on
+# somebody's PC, so that the sample can live in C:\Users\demo and no real path
+# gets into the picture. The clock is put back and moves on by a day after each
+# snapshot. Download the result and commit it to docs/images.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/demo.yml
+      - scripts/terminal_svg.py
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      WHATGREW_DATA: ${{ github.workspace }}\data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked --bins --examples
+      - run: pip install pywinpty==3.* pyte==0.8.*
+      - name: Take a snapshot on eight days
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\target\release;$PWD\target\release\examples;$env:PATH"
+          # Otherwise the system corrects the clock at some point.
+          Stop-Service w32time, vmictimesync -Force -ErrorAction SilentlyContinue
+          $now = Get-Date
+          Set-Date $now.AddDays(-7) | Out-Null
+          sample_tree home C:\Users\demo
+          whatgrew snap C:\Users\demo --quiet
+          foreach ($day in 1..7) {
+            Set-Date $now.AddDays($day - 7) | Out-Null
+            sample_tree day C:\Users\demo $day
+            whatgrew snap C:\Users\demo --quiet
+          }
+          whatgrew list --json > list.json
+          $days = (Get-Content list.json | ConvertFrom-Json).created | ForEach-Object { ([datetime]$_).Date }
+          if (($days | Sort-Object -Unique).Count -ne 8) { throw "The clock did not move by a day each time" }
+      - run: |
+          export PATH="$PWD/target/release:$PATH"
+          mkdir images
+          draw() { python scripts/terminal_svg.py "images/$1.svg" "${@:2}"; }
+          draw view --keys uuu whatgrew view 'C:\Users\demo'
+          # Last, since it stores another snapshot.
+          draw check whatgrew 'C:\Users\demo' --since 7d --color=always
+      - uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: images
