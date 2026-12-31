@@ -132,3 +132,19 @@ program told to store its data elsewhere is not found.
 
 A hint names the command or setting that cleans the place up, says if that
 loses something, and never suggests deleting files by hand.
+
+## Interactive view
+
+`state` holds what is selected and what a key does, `screen` turns it into the
+same kind of lines that the text report consists of, `loader` reads and compares
+snapshots on its own thread. Only `tui/mod.rs` touches the terminal.
+
+- The rows of the answer come from `report`, so both always say the same.
+- The timeline starts at zero unless all sizes are within a factor of two. Then
+  it starts at the lowest one and says so.
+- Columns stand at their real time. Snapshots too close for that share a column,
+  in which the selected ones win over the newest.
+- Old numbers never show below new marks: a new selection clears the answer.
+- Browsing shows plain differences between the two trees, which add up in every
+  folder. A move therefore counts at both places there. It has no colour and says
+  where the content went.
