@@ -1,5 +1,7 @@
 //! Reads the sizes of everything below a folder without changing anything.
 
+mod hardlinks;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
