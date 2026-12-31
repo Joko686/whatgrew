@@ -4,6 +4,7 @@
 //! may come from another system.
 
 mod developer;
+mod virtual_machines;
 
 use crate::model::{Kind, Name, RelPath};
 
@@ -40,7 +41,11 @@ const fn folder(pattern: &'static str, cause: Cause, example: &'static str) -> R
     Rule { pattern, file: false, cause, example }
 }
 
-const TABLES: &[&[Rule]] = &[developer::RULES];
+const fn file(pattern: &'static str, cause: Cause, example: &'static str) -> Rule {
+    Rule { pattern, file: true, cause, example }
+}
+
+const TABLES: &[&[Rule]] = &[developer::RULES, virtual_machines::RULES];
 
 /// How specific a match is. The greater one wins: first the deeper end, then
 /// the longer pattern, then the one with fewer wildcards.
