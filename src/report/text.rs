@@ -149,6 +149,8 @@ fn rows(out: &mut String, changes: &[Change], style: &Style) {
     for change in changes {
         let amount = style.signed(change.delta, &format!("{:>11}", signed_size(change.delta)));
         let state = match change.kind {
+            // Not new, only in a new place. The size says how much moved.
+            _ if change.moved_from.is_some() => size(change.after.alloc),
             ChangeKind::Appeared => "new".to_owned(),
             ChangeKind::Vanished => "gone".to_owned(),
             _ => size(change.after.alloc),
@@ -202,7 +204,7 @@ fn line(
 
 /// Always ten columns wide, in steps of an eighth of a column.
 fn bar(value: u64, largest: u64) -> String {
-    let eighths = if largest == 0 {
+    let eighths = if value == 0 {
         0
     } else {
         let share = value as f64 / largest as f64;
@@ -366,6 +368,19 @@ mod tests {
             assert!(text.contains(part), "{part:?} is missing in\n{text}");
         }
         assert!(!text.contains('\x1b'));
+    }
+
+    #[test]
+    fn a_move_shows_its_size_and_no_growth() {
+        let mut c = sample();
+        let mut moved = change(&["archive", "shop"], 3 * GIB, 3 * GIB, ChangeKind::Appeared);
+        moved.moved_from = Some(RelPath(vec!["work".into(), "shop".into()]));
+        c.report.changes.push(moved);
+        let text = comparison(&c, 0, &plain(120));
+        let line = text.lines().find(|l| l.contains("archive")).unwrap();
+        assert!(line.trim_start().starts_with("0 B  "), "{line}");
+        assert!(line.contains("3.0 GiB") && line.contains("likely moved from work"), "{line}");
+        assert!(!line.contains(['▏', '█']) && !line.contains("new"), "{line}");
     }
 
     #[test]
