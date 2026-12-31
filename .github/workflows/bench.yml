@@ -1,0 +1,28 @@
+name: Benchmark
+
+# Runs scripts/bench.py on a Linux runner. Started by hand, the tables are in
+# the summary of the run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Describe the machine
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\))'
+          free -h | head -2
+          uname -r
+          findmnt --noheadings --output FSTYPE --target /tmp
+
+      - name: Benchmark
+        run: |
+          python3 scripts/bench.py > result.md
+          cat result.md | tee -a "$GITHUB_STEP_SUMMARY"

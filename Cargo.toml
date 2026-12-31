@@ -9,7 +9,7 @@ repository = "https://github.com/Joko686/whatgrew"
 readme = "README.md"
 keywords = ["disk-usage", "disk", "snapshot", "diff", "cli"]
 categories = ["command-line-utilities", "filesystem"]
-exclude = [".github/", "docs/"]
+exclude = [".github/", "docs/", "scripts/"]
 
 # Where `cargo binstall` finds the archives of a release.
 [package.metadata.binstall]
