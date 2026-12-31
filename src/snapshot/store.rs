@@ -65,7 +65,7 @@ impl Store {
     /// Writes the snapshot completely or not at all.
     pub fn save(&self, snapshot: &Snapshot) -> Result<Entry> {
         create_private_dir(&self.dir).map_err(|e| Error::io("create", &self.dir, e))?;
-        let bytes = format::encode(snapshot);
+        let bytes = format::encode(snapshot).map_err(|e| convert(&self.dir, e))?;
         let stem = format!("{:08x}-{}", root_key(&snapshot.meta.root), snapshot.meta.created_ms);
         for attempt in 0.. {
             let id = if attempt == 0 { stem.clone() } else { format!("{stem}-{attempt}") };
@@ -142,7 +142,7 @@ fn read_entry(path: &Path) -> Result<Entry> {
     let file = fs::File::open(path).map_err(failed)?;
     let file_size = file.metadata().map_err(failed)?.len();
     let mut bytes = Vec::new();
-    file.take(64 * 1024).read_to_end(&mut bytes).map_err(failed)?;
+    file.take(format::HEADER_LIMIT as u64).read_to_end(&mut bytes).map_err(failed)?;
     let header = format::decode_header(&bytes).map_err(|e| convert(path, e))?;
     let id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     Ok(Entry { id, path: path.to_owned(), file_size, header })
@@ -152,6 +152,7 @@ fn convert(path: &Path, error: FormatError) -> Error {
     match error {
         FormatError::Damaged(reason) => Error::Damaged { path: path.to_owned(), reason },
         FormatError::TooNew(version) => Error::TooNew { path: path.to_owned(), version },
+        FormatError::TooLarge(what) => Error::Usage(what.into()),
     }
 }
 
