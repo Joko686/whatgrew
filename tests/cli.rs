@@ -173,9 +173,11 @@ fn damaged_snapshots_are_reported_and_skipped() {
 #[test]
 fn mistakes_are_explained() {
     let s = Sandbox::new();
-    for args in [&["no/such/folder"][..], &["--since", "someday"], &["--since", "beef"]] {
+    let cases: [(&[&str], i32); 3] =
+        [(&["no/such/folder"], 1), (&["--since", "someday"], 2), (&["--since", "beef"], 2)];
+    for (args, code) in cases {
         let out = s.run(args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(out.status.code(), Some(code), "{args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("whatgrew: "), "{args:?}");
         assert!(!s.data.exists(), "{args:?} must not store anything");
     }
