@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="876" height="396" viewBox="0 0 876 396" role="img">
+<title>&gt; whatgrew C:\Users\demo --since 7d
+
+C:\Users\demo  since 2026-12-24 13:25 (7 days ago)
+
+  +1.4 GiB   3.6 GiB -&gt; 5.0 GiB
+  22.5 GiB free on this disk (-1.4 GiB)
+
+   +1.4 GiB  ██████████     3.2 GiB  AppData\Local\Docker\wsl\disk\docker_data.vhdx
+                                     likely Docker disk image
+ -900.0 MiB  ██████▍           gone  Downloads\ubuntu-26.04-desktop-amd64.iso
+ +287.7 MiB  ██           371.0 MiB  projects\api\target\debug\deps  likely Rust build output
+ +259.7 MiB  █▉                 new  projects\shop\node_modules  likely npm packages
+ +209.4 MiB  █▌           210.0 MiB  projects\api\server.log
+ +129.3 MiB  ▉            222.0 MiB  AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data
+                                     likely Chrome cache
+        0 B               290.9 MiB  Archive\2025  likely moved from Pictures\2025</title><style>
+.back { fill: #ffffff; stroke: #d0d7de } .dot { fill: #d0d7de }
+text { font: 14px ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas,
+  "DejaVu Sans Mono", monospace; white-space: pre }
+text, rect { fill: #1f2328 }
+.bold { font-weight: 600 } .dim { fill: #656d76 } .warn { fill: #9a6700 }
+.more { fill: #cf222e } .less { fill: #1a7f37 }
+@media (prefers-color-scheme: dark) {
+  .back { fill: #0d1117; stroke: #30363d } .dot { fill: #30363d }
+  text, rect { fill: #e6edf3 } .dim { fill: #8d96a0 } .warn { fill: #d29922 }
+  .more { fill: #ff7b72 } .less { fill: #3fb950 }
+}
+</style>
+<rect class="back" x="0.5" y="0.5" width="875" height="395" rx="8"/>
+<circle class="dot" cx="27" cy="21" r="5"/><circle class="dot" cx="45" cy="21" r="5"/><circle class="dot" cx="63" cy="21" r="5"/>
+<text class="dim" x="22.0" y="60" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="30.4" y="60" textLength="285.6" lengthAdjust="spacingAndGlyphs"> whatgrew C:\Users\demo --since 7d</text>
+<text class="bold" x="22.0" y="102" textLength="109.2" lengthAdjust="spacingAndGlyphs">C:\Users\demo</text>
+<text class="dim" x="148.0" y="102" textLength="294.0" lengthAdjust="spacingAndGlyphs">since 2026-12-24 13:25 (7 days ago)</text>
+<text class="bold more" x="38.8" y="144" textLength="67.2" lengthAdjust="spacingAndGlyphs">+1.4 GiB</text>
+<text x="131.2" y="144" textLength="151.2" lengthAdjust="spacingAndGlyphs">3.6 GiB -&gt; 5.0 GiB</text>
+<text class="dim" x="38.8" y="165" textLength="310.8" lengthAdjust="spacingAndGlyphs">22.5 GiB free on this disk (-1.4 GiB)</text>
+<text class="more" x="47.2" y="207" textLength="67.2" lengthAdjust="spacingAndGlyphs">+1.4 GiB</text>
+<rect class="more" x="131.2" y="197" width="84.0" height="11"/>
+<text class="dim" x="257.2" y="207" textLength="58.8" lengthAdjust="spacingAndGlyphs">3.2 GiB</text>
+<text x="332.8" y="207" textLength="386.4" lengthAdjust="spacingAndGlyphs">AppData\Local\Docker\wsl\disk\docker_data.vhdx</text>
+<text class="dim" x="332.8" y="228" textLength="201.6" lengthAdjust="spacingAndGlyphs">likely Docker disk image</text>
+<text class="less" x="22.0" y="249" textLength="92.4" lengthAdjust="spacingAndGlyphs"> -900.0 MiB</text>
+<rect class="less" x="131.2" y="239" width="53.6" height="11"/>
+<text class="dim" x="282.4" y="249" textLength="33.6" lengthAdjust="spacingAndGlyphs">gone</text>
+<text x="332.8" y="249" textLength="336.0" lengthAdjust="spacingAndGlyphs">Downloads\ubuntu-26.04-desktop-amd64.iso</text>
+<text class="more" x="22.0" y="270" textLength="92.4" lengthAdjust="spacingAndGlyphs"> +287.7 MiB</text>
+<rect class="more" x="131.2" y="260" width="16.8" height="11"/>
+<text class="dim" x="232.0" y="270" textLength="84.0" lengthAdjust="spacingAndGlyphs"> 371.0 MiB</text>
+<text x="332.8" y="270" textLength="252.0" lengthAdjust="spacingAndGlyphs">projects\api\target\debug\deps</text>
+<text class="dim" x="601.6" y="270" textLength="201.6" lengthAdjust="spacingAndGlyphs">likely Rust build output</text>
+<text class="more" x="22.0" y="291" textLength="92.4" lengthAdjust="spacingAndGlyphs"> +259.7 MiB</text>
+<rect class="more" x="131.2" y="281" width="15.8" height="11"/>
+<text class="dim" x="290.8" y="291" textLength="25.2" lengthAdjust="spacingAndGlyphs">new</text>
+<text x="332.8" y="291" textLength="218.4" lengthAdjust="spacingAndGlyphs">projects\shop\node_modules</text>
+<text class="dim" x="568.0" y="291" textLength="159.6" lengthAdjust="spacingAndGlyphs">likely npm packages</text>
+<text class="more" x="22.0" y="312" textLength="92.4" lengthAdjust="spacingAndGlyphs"> +209.4 MiB</text>
+<rect class="more" x="131.2" y="302" width="12.6" height="11"/>
+<text class="dim" x="232.0" y="312" textLength="84.0" lengthAdjust="spacingAndGlyphs"> 210.0 MiB</text>
+<text x="332.8" y="312" textLength="193.2" lengthAdjust="spacingAndGlyphs">projects\api\server.log</text>
+<text class="more" x="22.0" y="333" textLength="92.4" lengthAdjust="spacingAndGlyphs"> +129.3 MiB</text>
+<rect class="more" x="131.2" y="323" width="7.4" height="11"/>
+<text class="dim" x="232.0" y="333" textLength="84.0" lengthAdjust="spacingAndGlyphs"> 222.0 MiB</text>
+<text x="332.8" y="333" textLength="520.8" lengthAdjust="spacingAndGlyphs">AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data</text>
+<text class="dim" x="332.8" y="354" textLength="159.6" lengthAdjust="spacingAndGlyphs">likely Chrome cache</text>
+<text x="89.2" y="375" textLength="25.2" lengthAdjust="spacingAndGlyphs">0 B</text>
+<text class="dim" x="232.0" y="375" textLength="84.0" lengthAdjust="spacingAndGlyphs"> 290.9 MiB</text>
+<text x="332.8" y="375" textLength="100.8" lengthAdjust="spacingAndGlyphs">Archive\2025</text>
+<text class="dim" x="450.4" y="375" textLength="260.4" lengthAdjust="spacingAndGlyphs">likely moved from Pictures\2025</text>
+</svg>
