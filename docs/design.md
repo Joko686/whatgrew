@@ -108,3 +108,25 @@ the size of the old and `after` the size of the new entry.
 
 Sizes are cut off where the total would exceed 8 EiB, so no sum of differences
 can overflow. Only a made-up snapshot can contain that much.
+
+## Likely causes
+
+`cause::guess` names the program behind a row from its full path: the scan root
+and the path below it. It reads nothing from the machine it runs on, since a
+snapshot may come from another system.
+
+The rules are tables in `src/cause/`. A pattern is a run of whole path
+components, compared ignoring ASCII case, with `*` for one component and
+`*.ext` or `name*` for the end or start of one. A leading `/` ties it to the top
+of a Unix file system and `*:` to a Windows drive, so `tmp` or `WinSxS` in any
+other place proves nothing. An entry below a match gets the same guess. If
+several rules match, the one that ends deepest wins, then the longest.
+
+A wrong guess is worse than none. Broad folders such as `AppData/Local` and
+plain names such as `cache`, `build` or `target` get no guess, and only what
+Cargo puts in `target` counts. The path is all there is: a `target` folder
+cannot be recognised by what it holds, and a program told to store its data
+elsewhere is not found.
+
+A hint names the command or setting that cleans the place up, says if that
+loses something, and never suggests deleting files by hand.
