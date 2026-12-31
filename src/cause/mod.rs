@@ -3,6 +3,7 @@
 //! Only the path is looked at, never the machine whatgrew runs on: a snapshot
 //! may come from another system.
 
+mod apps;
 mod developer;
 mod system;
 mod virtual_machines;
@@ -46,7 +47,7 @@ const fn file(pattern: &'static str, cause: Cause, example: &'static str) -> Rul
     Rule { pattern, file: true, cause, example }
 }
 
-const TABLES: &[&[Rule]] = &[developer::RULES, virtual_machines::RULES, system::RULES];
+const TABLES: &[&[Rule]] = &[developer::RULES, virtual_machines::RULES, system::RULES, apps::RULES];
 
 /// How specific a match is. The greater one wins: first the deeper end, then
 /// the longer pattern, then the one with fewer wildcards.
