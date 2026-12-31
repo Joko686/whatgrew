@@ -1,0 +1,271 @@
+//! Ties scan, snapshots, diff and output together for each command.
+
+use std::ffi::OsString;
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use jiff::ZonedDateTime;
+
+use crate::cli::{Action, Check, Cli, Color, Scan, View};
+use crate::diff::{Comparison, DiffOptions};
+use crate::model::Snapshot;
+use crate::report::{self, Style};
+use crate::scan::{Progress, ScanOptions, canonical_root, scan};
+use crate::since::{self, Since, local_time};
+use crate::snapshot::{Keep, Store};
+use crate::units::{count, size};
+use crate::{Error, Result, tui};
+
+/// Exit code for `--fail-over`.
+const GREW_TOO_MUCH: u8 = 3;
+
+pub fn run(cli: Cli) -> Result<ExitCode> {
+    let done = ExitCode::SUCCESS;
+    match cli.action {
+        None if !cli.check.command.is_empty() => watch(cli.check),
+        None => check(cli.check),
+        Some(Action::Snap { path, scan, store }) => {
+            let store = Store::open(store.data)?;
+            let snapshot = take(&canonical_root(&path)?, &scan)?;
+            let entry = store.save(&snapshot)?;
+            if !scan.quiet {
+                print(&format!("stored snapshot {} ({})\n", entry.id, size(entry.file_size)))?;
+            }
+            Ok(done)
+        }
+        Some(Action::Diff { path, from, to, view, store }) => {
+            let store = Store::open(store.data)?;
+            let root = root_text(&canonical_root(&path)?);
+            let entries = store.list(Some(&root))?.entries;
+            let now = ZonedDateTime::now();
+            let load = |when: &str| {
+                let since = since::parse(when, &now).map_err(Error::Usage)?;
+                store.load(since::find(&entries, &since).map_err(Error::Usage)?)
+            };
+            let comparison = Comparison::new(&load(&from)?, &load(&to)?, &options(&view));
+            show(&comparison, &view)?;
+            Ok(done)
+        }
+        Some(Action::View { path, store }) => {
+            let root = root_text(&canonical_root(&path)?);
+            tui::run(&Store::open(store.data)?, &root, &DiffOptions::default())?;
+            Ok(done)
+        }
+        Some(Action::List { path, json, store }) => {
+            let store = Store::open(store.data)?;
+            let root = path.map(|p| canonical_root(&p)).transpose()?.map(|p| root_text(&p));
+            let listing = store.list(root.as_deref())?;
+            for error in &listing.damaged {
+                eprintln!("whatgrew: {error}");
+            }
+            if json {
+                print(&report::snapshots_json(&listing.entries))?;
+            } else if listing.entries.is_empty() {
+                print("no snapshots yet\n")?;
+            } else {
+                print(&report::snapshots(&listing.entries, &style(Color::Auto, false)))?;
+            }
+            Ok(done)
+        }
+        Some(Action::Prune { path, keep, older_than, dry_run, store }) => {
+            let store = Store::open(store.data)?;
+            // The folder itself may be gone while its snapshots are not.
+            let root = canonical_root(&path).unwrap_or(path);
+            let since_ms = match older_than.map(|t| since::parse(&t, &ZonedDateTime::now())) {
+                None => None,
+                Some(Ok(Since::Before(time))) => Some(time),
+                Some(_) => {
+                    return Err(Error::Usage("--older-than needs an age such as 90d".into()));
+                }
+            };
+            let keep = Keep { newest: keep, since_ms };
+            let pruned = store.prune(&root_text(&root), keep, dry_run)?;
+            let verb = if dry_run { "would remove" } else { "removed" };
+            let mut text = String::new();
+            for e in &pruned.removed {
+                text += &format!("{verb} {}  {}\n", e.id, local_time(e.header.meta.created_ms));
+            }
+            let freed = pruned.removed.iter().map(|e| e.file_size).sum();
+            let n = pruned.removed.len();
+            text += &format!("{verb} {n} snapshots ({}), {} left\n", size(freed), pruned.kept);
+            print(&text)?;
+            Ok(done)
+        }
+    }
+}
+
+/// The default command: scan, compare, store.
+fn check(args: Check) -> Result<ExitCode> {
+    let store = Store::open(args.store.data)?;
+    let root = canonical_root(&args.path)?;
+    let since = since::parse(&args.since, &ZonedDateTime::now()).map_err(Error::Usage)?;
+
+    // Look for the older snapshot first, so that a typo does not cost a scan.
+    let listing = store.list(Some(&root_text(&root)))?;
+    for error in &listing.damaged {
+        eprintln!("whatgrew: {error}");
+    }
+    let entries = listing.entries;
+    let before = if entries.is_empty() && !matches!(since, Since::Id(_)) {
+        None
+    } else {
+        let entry = since::find(&entries, &since).map_err(Error::Usage)?;
+        Some(store.load(entry)?)
+    };
+
+    let after = take(&root, &args.scan)?;
+    if !args.no_save {
+        store.save(&after)?;
+    }
+    let Some(before) = before else {
+        let empty = Snapshot { meta: after.meta.clone(), tree: after.tree.emptied() };
+        let comparison = Comparison::new(&empty, &after, &options(&args.view));
+        if args.view.json {
+            print(&report::json(&comparison))?;
+        } else {
+            let mut text =
+                report::baseline(&comparison, &style(args.view.color, args.view.skipped));
+            if args.no_save {
+                text += "\n  There is no snapshot to compare with, and --no-save stored none.\n";
+            } else {
+                text += "\n  Run whatgrew here again later to see what grew.\n";
+            }
+            print(&text)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let comparison = Comparison::new(&before, &after, &options(&args.view));
+    show(&comparison, &args.view)?;
+    let limit = args.fail_over.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+    let exceeded = limit.is_some_and(|limit| comparison.report.net() > limit);
+    Ok(if exceeded { GREW_TOO_MUCH.into() } else { ExitCode::SUCCESS })
+}
+
+/// `whatgrew PATH -- COMMAND`: scan, run, scan, compare. Stores nothing.
+fn watch(args: Check) -> Result<ExitCode> {
+    let root = canonical_root(&args.path)?;
+    let before = take(&root, &args.scan)?;
+    let status = spawn(&args.command)?;
+    let after = take(&root, &args.scan)?;
+    let comparison = Comparison::new(&before, &after, &options(&args.view));
+    // The command owns standard output, so the report must not mix with it.
+    let text = if args.view.json {
+        report::json(&comparison)
+    } else {
+        let style = style_for(args.view.color, args.view.skipped, io::stderr().is_terminal());
+        format!("\n{}", report::text(&comparison, now_ms(), &style))
+    };
+    io::stderr().write_all(text.as_bytes()).map_err(|e| Error::io("write to", "stderr", e))?;
+    Ok(exit_code(status))
+}
+
+fn spawn(command: &[OsString]) -> Result<std::process::ExitStatus> {
+    let failed = |e| Error::io("run", Path::new(&command[0]), e);
+    std::process::Command::new(&command[0]).args(&command[1..]).status().map_err(failed)
+}
+
+fn exit_code(status: std::process::ExitStatus) -> ExitCode {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return ExitCode::from(128u8.saturating_add(signal as u8));
+    }
+    match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        // Windows codes can exceed a byte. Never turn a failure into a zero.
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::FAILURE,
+    }
+}
+
+/// Scans with a progress line on standard error if someone is watching.
+fn take(root: &Path, args: &Scan) -> Result<Snapshot> {
+    let options = ScanOptions {
+        threads: args.threads.map(usize::from),
+        cross_file_systems: args.cross_file_systems,
+    };
+    let progress = Progress::default();
+    if args.quiet || !io::stderr().is_terminal() {
+        return scan(root, &options, &progress);
+    }
+    let (stop, stopped) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let stopped = stopped;
+            let mut shown = false;
+            while stopped
+                .recv_timeout(Duration::from_millis(120))
+                .is_err_and(|e| e == mpsc::RecvTimeoutError::Timeout)
+            {
+                let files = count(progress.files.load(Relaxed));
+                let bytes = size(progress.bytes.load(Relaxed));
+                eprint!("\r  scanning  {files} files  {bytes}   ");
+                shown = true;
+            }
+            if shown {
+                eprint!("\r{:60}\r", "");
+            }
+        });
+        let result = scan(root, &options, &progress);
+        drop(stop);
+        result
+    })
+}
+
+fn root_text(root: &Path) -> String {
+    root.display().to_string()
+}
+
+fn options(view: &View) -> DiffOptions {
+    DiffOptions { min: view.min, top: view.top }
+}
+
+fn show(comparison: &Comparison, view: &View) -> Result<()> {
+    if view.json {
+        return print(&report::json(comparison));
+    }
+    print(&report::text(comparison, now_ms(), &style(view.color, view.skipped)))
+}
+
+fn now_ms() -> i64 {
+    ZonedDateTime::now().timestamp().as_millisecond()
+}
+
+fn style(color: Color, list_skipped: bool) -> Style {
+    style_for(color, list_skipped, io::stdout().is_terminal())
+}
+
+fn style_for(color: Color, list_skipped: bool, terminal: bool) -> Style {
+    let unwanted = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    let color = match color {
+        Color::Always => true,
+        Color::Never => false,
+        Color::Auto => terminal && !unwanted && supports_ansi(),
+    };
+    let measured = if terminal { crossterm::terminal::size().ok() } else { None };
+    let width = measured.map_or(100, |(columns, _)| usize::from(columns));
+    // Beyond this, the eye loses the line between number and path.
+    Style { color, width: width.clamp(30, 140), list_skipped }
+}
+
+#[cfg(windows)]
+fn supports_ansi() -> bool {
+    crossterm::ansi_support::supports_ansi()
+}
+
+#[cfg(not(windows))]
+fn supports_ansi() -> bool {
+    std::env::var_os("TERM").is_none_or(|t| t != "dumb")
+}
+
+/// Writes to standard output. A closed pipe, as in `whatgrew | head`, is fine.
+fn print(text: &str) -> Result<()> {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(Error::io("write to", "stdout", e)),
+        _ => Ok(()),
+    }
+}
