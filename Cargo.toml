@@ -9,7 +9,7 @@ repository = "https://github.com/Joko686/whatgrew"
 readme = "README.md"
 keywords = ["disk-usage", "disk", "snapshot", "diff", "cli"]
 categories = ["command-line-utilities", "filesystem"]
-exclude = [".github/", "docs/"]
+exclude = [".github/", "docs/", "scripts/"]
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
