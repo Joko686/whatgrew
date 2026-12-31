@@ -240,16 +240,20 @@ fn style(view: &View) -> Style {
 }
 
 fn style_for(view: &View, terminal: bool) -> Style {
-    let unwanted = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     let color = match view.color {
         Color::Always => true,
         Color::Never => false,
-        Color::Auto => terminal && !unwanted && supports_ansi(),
+        Color::Auto => terminal && color_wanted(),
     };
     let measured = if terminal { crossterm::terminal::size().ok() } else { None };
     let width = measured.map_or(100, |(columns, _)| usize::from(columns));
     // Beyond this, the eye loses the line between number and path.
     Style { color, width: width.clamp(30, 140), list_skipped: view.skipped, hints: view.hints }
+}
+
+/// Whether to use colour on a terminal if the command line does not say.
+pub(crate) fn color_wanted() -> bool {
+    std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && supports_ansi()
 }
 
 #[cfg(windows)]

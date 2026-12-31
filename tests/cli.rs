@@ -171,6 +171,16 @@ fn damaged_snapshots_are_reported_and_skipped() {
 }
 
 #[test]
+fn the_view_needs_a_terminal() {
+    let s = Sandbox::new();
+    s.ok(&["snap"]);
+    let out = s.run(&["view"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+    assert!(out.stdout.is_empty(), "nothing may start");
+}
+
+#[test]
 fn mistakes_are_explained() {
     let s = Sandbox::new();
     let cases: [(&[&str], i32); 3] =

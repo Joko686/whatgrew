@@ -100,10 +100,19 @@ pub struct Comparison {
 
 impl Comparison {
     pub fn new(from: &Snapshot, to: &Snapshot, options: &DiffOptions) -> Self {
-        let tree = DeltaTree::merge(&from.tree, &to.tree);
-        let mut report = attribute(&tree, options);
+        Self::with_delta(from, to, &DeltaTree::merge(&from.tree, &to.tree), options)
+    }
+
+    /// Like [`Comparison::new`] for callers that need the merged trees as well.
+    pub fn with_delta(
+        from: &Snapshot,
+        to: &Snapshot,
+        delta: &DeltaTree,
+        options: &DiffOptions,
+    ) -> Self {
+        let mut report = attribute(delta, options);
         for change in report.changes.iter_mut().chain(&mut report.uncertain) {
-            change.cause = likely_cause(&tree, &to.meta.root, change);
+            change.cause = likely_cause(delta, &to.meta.root, change);
         }
         Comparison {
             from: from.meta.clone(),

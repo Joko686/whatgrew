@@ -4,13 +4,22 @@ use std::fmt::Write;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::line::{Line, Tone, to_text};
 use crate::diff::{Change, ChangeKind, Comparison, Scope};
 use crate::model::{Meta, Name, Skipped};
 use crate::since::{ago, local_time};
 use crate::snapshot::Entry;
 use crate::units::{count, signed_size, size};
 
-const BAR: usize = 10;
+/// Columns of a [`bar`].
+pub const BAR: usize = 10;
+
+/// Bars need a terminal at least this wide.
+pub const BAR_FROM: usize = 72;
+
+/// One line, or two if the terminal is narrow.
+const NOT_REAL: [&str; 2] =
+    ["Not real growth: these folders were", "readable in only one of the scans"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Style {
@@ -23,113 +32,97 @@ pub struct Style {
     pub hints: bool,
 }
 
-#[derive(Clone, Copy)]
-enum Paint {
-    Bold,
-    Dim,
-    More,
-    Less,
-    Warn,
-}
-
-impl Style {
-    fn paint(&self, paint: Paint, text: &str) -> String {
-        if !self.color || text.is_empty() {
-            return text.to_owned();
-        }
-        // Only the 16 theme colours, so the user's own palette applies.
-        let code = match paint {
-            Paint::Bold => "1",
-            Paint::Dim => "2",
-            Paint::More => "31",
-            Paint::Less => "32",
-            Paint::Warn => "33",
-        };
-        format!("\x1b[{code}m{text}\x1b[0m")
-    }
-
-    fn signed(&self, delta: i64, text: &str) -> String {
-        match delta {
-            0 => text.to_owned(),
-            1.. => self.paint(Paint::More, text),
-            _ => self.paint(Paint::Less, text),
-        }
-    }
-}
-
 /// The answer to "what grew since then?".
 pub fn comparison(c: &Comparison, now_ms: i64, style: &Style) -> String {
-    let mut out = String::new();
     let since =
         format!("since {} ({})", local_time(c.from.created_ms), ago(c.from.created_ms, now_ms));
-    title(&mut out, &c.to, &since, style);
-
-    let net = c.report.net();
-    let headline = if net == 0 { "no change".to_owned() } else { signed_size(net) };
-    let headline = style.paint(Paint::Bold, &style.signed(net, &headline));
-    let totals = format!("{} -> {}", size(c.report.before.alloc), size(c.report.after.alloc));
-    let _ = writeln!(out, "  {headline}   {totals}");
-    if let Some(line) = disk_line(c) {
-        let _ = writeln!(
-            out,
-            "  {}",
-            style.paint(Paint::Dim, &clip(&line, style.width.saturating_sub(2)))
-        );
-    }
-    out.push('\n');
-
-    if c.report.changes.is_empty() {
-        out.push_str("  Nothing changed enough to list. Lower the limit with --min.\n");
-    }
-    rows(&mut out, &c.report.changes, style);
-    if c.report.elsewhere != 0 && !c.report.changes.is_empty() {
-        let text = format!("{:>11}  in smaller changes elsewhere", signed_size(c.report.elsewhere));
-        let _ = writeln!(out, "{}", style.paint(Paint::Dim, &clip(&text, style.width)));
-    }
-    if !c.report.uncertain.is_empty() {
-        out.push_str("\n  Not real growth: these folders were readable in only one of the scans\n");
-        rows(&mut out, &c.report.uncertain, style);
-    }
-    skipped(&mut out, &c.skipped, style);
-    out
+    let mut lines = title(&c.to, &since, style);
+    lines.extend(changes(c, style, true));
+    to_text(&lines, style.color)
 }
 
 /// The first run has nothing to compare with, so it shows where the space is.
 /// `c` compares the emptied tree with the real one.
 pub fn baseline(c: &Comparison, style: &Style) -> String {
-    let mut out = String::new();
-    title(&mut out, &c.to, "first snapshot", style);
-    let total = style.paint(Paint::Bold, &size(c.report.after.alloc));
-    let files = c.report.after.files;
-    let plural = if files == 1 { "" } else { "s" };
-    let _ = writeln!(out, "  {total}   in {} file{plural}", count(files));
-    if let Some(disk) = c.to.disk {
-        let line = format!("{} of {} free on this disk", size(disk.free), size(disk.total));
-        let line = clip(&line, style.width.saturating_sub(2));
-        let _ = writeln!(out, "  {}", style.paint(Paint::Dim, &line));
+    let mut lines = title(&c.to, "first snapshot", style);
+    lines.extend(space(c, style, true));
+    to_text(&lines, style.color)
+}
+
+/// Everything [`comparison`] prints below the title. With `hints` it names the
+/// options that show more.
+pub fn changes(c: &Comparison, style: &Style, hints: bool) -> Vec<Line> {
+    let net = c.report.net();
+    let headline = if net == 0 { "no change".to_owned() } else { signed_size(net) };
+    let totals = format!("{} -> {}", size(c.report.before.alloc), size(c.report.after.alloc));
+    let mut out = vec![
+        Line::new()
+            .plain("  ")
+            .strong(Tone::of_change(net), headline)
+            .plain(format!("   {totals}")),
+    ];
+    if let Some(text) = disk_line(c) {
+        out.push(indented(Tone::Dim, &text, style));
     }
-    out.push('\n');
-    let largest = c.report.changes.iter().map(|c| c.delta.unsigned_abs()).max().unwrap_or(0);
-    for change in &c.report.changes {
-        let amount = format!("{:>11}", size(change.delta.unsigned_abs()));
-        line(&mut out, change, &amount, None, largest, style);
+    out.push(Line::new());
+
+    if c.report.changes.is_empty() {
+        let hint = if hints { " Lower the limit with --min." } else { "" };
+        out.push(Line::new().plain(format!("  Nothing changed enough to list.{hint}")));
     }
-    skipped(&mut out, &c.skipped, style);
+    rows(&mut out, &c.report.changes, style);
+    if c.report.elsewhere != 0 && !c.report.changes.is_empty() {
+        let text = format!("{:>11}  in smaller changes elsewhere", signed_size(c.report.elsewhere));
+        out.push(Line::new().with(Tone::Dim, clip(&text, style.width)));
+    }
+    if !c.report.uncertain.is_empty() {
+        out.push(Line::new());
+        let gap = if style.width >= BAR_FROM { " " } else { "\n" };
+        out.extend(NOT_REAL.join(gap).lines().map(|l| Line::new().plain("  ").plain(l)));
+        rows(&mut out, &c.report.uncertain, style);
+    }
+    skipped(&mut out, &c.skipped, style, hints);
     out
 }
 
-fn title(out: &mut String, meta: &Meta, note: &str, style: &Style) {
+/// Everything [`baseline`] prints below the title.
+pub fn space(c: &Comparison, style: &Style, hints: bool) -> Vec<Line> {
+    let files = c.report.after.files;
+    let plural = if files == 1 { "" } else { "s" };
+    let mut out = vec![
+        Line::new()
+            .plain("  ")
+            .strong(Tone::Plain, size(c.report.after.alloc))
+            .plain(format!("   in {} file{plural}", count(files))),
+    ];
+    if let Some(disk) = c.to.disk {
+        let text = format!("{} of {} free on this disk", size(disk.free), size(disk.total));
+        out.push(indented(Tone::Dim, &text, style));
+    }
+    out.push(Line::new());
+    let largest = c.report.changes.iter().map(|c| c.delta.unsigned_abs()).max().unwrap_or(0);
+    for change in &c.report.changes {
+        let amount = Line::new().plain(format!("{:>11}", size(change.delta.unsigned_abs())));
+        row(&mut out, change, amount, None, largest, style);
+    }
+    skipped(&mut out, &c.skipped, style, hints);
+    out
+}
+
+fn title(meta: &Meta, note: &str, style: &Style) -> Vec<Line> {
     let root = Name::from(meta.root.as_str()).to_string();
     let room = style.width.saturating_sub(note.width() + 2);
+    let strong = |room| Line::new().strong(Tone::Plain, clip(&root, room));
     if room >= 20 {
-        let root = clip(&root, room);
-        let _ =
-            writeln!(out, "{}  {}", style.paint(Paint::Bold, &root), style.paint(Paint::Dim, note));
+        vec![strong(room).plain("  ").with(Tone::Dim, note), Line::new()]
     } else {
-        let _ = writeln!(out, "{}", style.paint(Paint::Bold, &clip(&root, style.width)));
-        let _ = writeln!(out, "{}", style.paint(Paint::Dim, &clip(note, style.width)));
+        let note = Line::new().with(Tone::Dim, clip(note, style.width));
+        vec![strong(style.width), note, Line::new()]
     }
-    out.push('\n');
+}
+
+fn indented(tone: Tone, text: &str, style: &Style) -> Line {
+    Line::new().plain("  ").with(tone, clip(text, style.width.saturating_sub(2)))
 }
 
 /// Says how much of the lost disk space this folder does not account for.
@@ -146,10 +139,11 @@ fn disk_line(c: &Comparison) -> Option<String> {
     Some(text)
 }
 
-fn rows(out: &mut String, changes: &[Change], style: &Style) {
+fn rows(out: &mut Vec<Line>, changes: &[Change], style: &Style) {
     let largest = changes.iter().map(|c| c.delta.unsigned_abs()).max().unwrap_or(0);
     for change in changes {
-        let amount = style.signed(change.delta, &format!("{:>11}", signed_size(change.delta)));
+        let amount = format!("{:>11}", signed_size(change.delta));
+        let amount = Line::new().with(Tone::of_change(change.delta), amount);
         let state = match change.kind {
             // Not new, only in a new place. The size says how much moved.
             _ if change.moved_from.is_some() => size(change.after.alloc),
@@ -157,28 +151,27 @@ fn rows(out: &mut String, changes: &[Change], style: &Style) {
             ChangeKind::Vanished => "gone".to_owned(),
             _ => size(change.after.alloc),
         };
-        line(out, change, &amount, Some(&state), largest, style);
+        row(out, change, amount, Some(&state), largest, style);
     }
 }
 
-fn line(
-    out: &mut String,
+fn row(
+    out: &mut Vec<Line>,
     change: &Change,
-    amount: &str,
+    amount: Line,
     state: Option<&str>,
     largest: u64,
     style: &Style,
 ) {
     let mut used = 11 + 2;
-    let mut text = format!("{amount}  ");
-    if style.width >= 72 {
-        text.push_str(&style.signed(change.delta, &bar(change.delta.unsigned_abs(), largest)));
-        text.push_str("  ");
+    let mut line = amount.plain("  ");
+    if style.width >= BAR_FROM {
+        let bar = bar(change.delta.unsigned_abs(), largest);
+        line = line.with(Tone::of_change(change.delta), bar).plain("  ");
         used += BAR + 2;
     }
     if let Some(state) = state.filter(|_| style.width >= 50) {
-        text.push_str(&style.paint(Paint::Dim, &format!("{state:>10}")));
-        text.push_str("  ");
+        line = line.with(Tone::Dim, format!("{state:>10}")).plain("  ");
         used += 12;
     }
     let room = style.width.saturating_sub(used).max(8);
@@ -194,17 +187,18 @@ fn line(
         notes.push(format!("likely {}", cause.label));
     }
     let notes = notes.join(", ");
-    if notes.is_empty() || path.width() + 2 + notes.width() <= room {
-        let gap = if notes.is_empty() { "" } else { "  " };
-        let _ =
-            writeln!(out, "{text}{}{gap}{}", clip(&path, room), style.paint(Paint::Dim, &notes));
+    line = line.plain(clip(&path, room));
+    if notes.is_empty() {
+        out.push(line);
+    } else if path.width() + 2 + notes.width() <= room {
+        out.push(line.plain("  ").with(Tone::Dim, notes));
     } else {
-        let _ = writeln!(out, "{text}{}", clip(&path, room));
-        let _ = writeln!(out, "{:used$}{}", "", style.paint(Paint::Dim, &clip(&notes, room)));
+        out.push(line);
+        out.push(Line::new().plain(" ".repeat(used)).with(Tone::Dim, clip(&notes, room)));
     }
     if let Some(cause) = change.cause.filter(|_| style.hints) {
         for text in wrap(cause.hint, room) {
-            let _ = writeln!(out, "{:used$}{}", "", style.paint(Paint::Dim, &text));
+            out.push(Line::new().plain(" ".repeat(used)).with(Tone::Dim, text));
         }
     }
 }
@@ -224,8 +218,8 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Always ten columns wide, in steps of an eighth of a column.
-fn bar(value: u64, largest: u64) -> String {
+/// Always [`BAR`] columns wide, in steps of an eighth of a column.
+pub fn bar(value: u64, largest: u64) -> String {
     let eighths = if value == 0 {
         0
     } else {
@@ -241,49 +235,44 @@ fn bar(value: u64, largest: u64) -> String {
     text
 }
 
-fn skipped(out: &mut String, skipped: &[Skipped], style: &Style) {
+fn skipped(out: &mut Vec<Line>, skipped: &[Skipped], style: &Style, hints: bool) {
     if skipped.is_empty() {
         return;
     }
     let n = skipped.len();
     let (folders, them) = if n == 1 { ("folder is", "it") } else { ("folders are", "them") };
-    let hint =
-        if style.list_skipped { String::new() } else { format!(" List {them} with --skipped.") };
+    let hint = if hints && !style.list_skipped {
+        format!(" List {them} with --skipped.")
+    } else {
+        String::new()
+    };
     let text = format!("{} {folders} missing from these numbers.{hint}", count(n as u64));
-    let _ = writeln!(
-        out,
-        "\n  {}",
-        style.paint(Paint::Warn, &clip(&text, style.width.saturating_sub(2)))
-    );
+    out.push(Line::new());
+    out.push(indented(Tone::Warn, &text, style));
     if style.list_skipped {
         for s in skipped {
             let path = clip(&s.path.to_string(), style.width.saturating_sub(21));
-            let _ = writeln!(out, "  {:<17}  {path}", s.flags.reason());
+            out.push(Line::new().plain(format!("  {:<17}  {path}", s.flags.reason())));
         }
     }
 }
 
 /// The table for `whatgrew list`.
 pub fn snapshots(entries: &[Entry], style: &Style) -> String {
-    let mut out = String::new();
     let ids = entries.iter().map(|e| e.id.width()).max().unwrap_or(0).max(2);
     let head =
         format!("{:<ids$}  {:<16}  {:>10}  {:>10}  FOLDER", "ID", "TAKEN", "TOTAL", "SNAPSHOT");
-    let _ = writeln!(out, "{}", style.paint(Paint::Dim, &clip(&head, style.width)));
+    let mut out = vec![Line::new().with(Tone::Dim, clip(&head, style.width))];
     let room = style.width.saturating_sub(ids + 44).max(8);
     for e in entries {
         let h = &e.header;
         let root = clip(&Name::from(h.meta.root.as_str()).to_string(), room);
         let taken = local_time(h.meta.created_ms);
-        let total = size(h.total.alloc);
-        let _ = writeln!(
-            out,
-            "{:<ids$}  {taken:<16}  {total:>10}  {:>10}  {root}",
-            e.id,
-            size(e.file_size)
-        );
+        let (total, file) = (size(h.total.alloc), size(e.file_size));
+        let line = format!("{:<ids$}  {taken:<16}  {total:>10}  {file:>10}  {root}", e.id);
+        out.push(Line::new().plain(line));
     }
-    out
+    to_text(&out, style.color)
 }
 
 /// Shortens text to `width` columns by cutting out the middle. The end of a
