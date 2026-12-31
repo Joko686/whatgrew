@@ -118,6 +118,19 @@ fn watches_a_command_without_storing_anything() {
     assert_eq!(out.status.code(), Some(2), "the exit code of the command is passed on");
 }
 
+/// Ctrl+C reaches whatgrew and the command alike.
+#[cfg(unix)]
+#[test]
+fn reports_even_if_the_command_is_interrupted() {
+    let s = Sandbox::new();
+    s.write("seed", 10);
+    let script = "echo text > made; kill -INT $PPID; sleep 0.2; kill -INT $$";
+    let out = s.run(&["--json", "--min", "1", "--", "sh", "-c", script]);
+    assert_eq!(out.status.code(), Some(130));
+    let report: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert!(report["net_bytes"].as_u64().unwrap() > 0, "{report}");
+}
+
 #[test]
 fn fail_over_sets_the_exit_code() {
     let s = Sandbox::new();
