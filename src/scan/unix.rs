@@ -90,12 +90,21 @@ pub struct Volume {
     device: Option<u64>,
     /// The folder that the volume was entered at.
     pub top: Option<FileId>,
+    /// Where macOS shows the volume with the user's data a second time. The
+    /// first time is through "firmlinks" such as `/Users`, and both places
+    /// claim to be on the same device as `/`.
+    data: Option<FileId>,
 }
 
 impl Volume {
     pub fn of(dir: &Dir) -> Volume {
         let top = dir.0.fd().and_then(fs::fstat).ok().map(|stat| file_id(&stat));
-        Volume { device: top.map(|t| t.0), top }
+        let data = if cfg!(target_os = "macos") {
+            fs::lstat("/System/Volumes/Data").ok().map(|stat| file_id(&stat))
+        } else {
+            None
+        };
+        Volume { device: top.map(|t| t.0), top, data }
     }
 
     /// All names of a file have the same size here. If they do not, then the
@@ -160,7 +169,7 @@ fn examine(dir: &Dir, name: &CStr, stat: &Stat, volume: &Volume, cross: bool, fo
             let enter = if other && !cross {
                 found.stats.links += 1;
                 Enter::No(Flags::OTHER_FS)
-            } else if other || is_mount_point(dir, name) {
+            } else if other || Some(id) == volume.data || is_mount_point(dir, name) {
                 Enter::Mount
             } else if is_dataless(stat) {
                 Enter::No(Flags::NONE)
@@ -214,4 +223,19 @@ fn is_dataless(stat: &Stat) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn is_dataless(_: &Stat) -> bool {
     false
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_data_volume_waits_for_the_firmlinks() {
+        let (mut dir, _) = open_root(Path::new("/System/Volumes")).unwrap();
+        let volume = Volume::of(&dir);
+        let mut found = Found::default();
+        Lister::new().list(&mut dir, &volume, false, &mut found).unwrap();
+        let data = found.folders.iter().find(|f| f.name == "Data").unwrap();
+        assert!(data.enter == Enter::Mount);
+    }
 }
