@@ -723,10 +723,12 @@ dependencies = [
  "jiff",
  "miniz_oxide",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
