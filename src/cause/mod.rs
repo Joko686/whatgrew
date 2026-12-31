@@ -93,12 +93,16 @@ fn components<'a>(root: &'a str, path: &'a RelPath) -> Vec<&'a [u8]> {
 
 /// Looks at the full path: `root` is the absolute scan root, `path` the
 /// changed entry below it.
+///
+/// A match that ends within `root` is no guess. It would be the same for every
+/// row, about a folder that the user chose to scan.
 pub fn guess(root: &str, path: &RelPath, kind: Kind) -> Option<Cause> {
     let full = components(root, path);
     TABLES
         .iter()
         .flat_map(|table| table.iter())
         .filter_map(|rule| Some((rule.matches(&full, kind)?, rule.cause)))
+        .filter(|&((end, ..), _)| end > full.len() - path.0.len())
         .max_by_key(|&(specificity, _)| specificity)
         .map(|(_, cause)| cause)
 }

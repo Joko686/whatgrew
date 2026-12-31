@@ -120,7 +120,8 @@ components, compared ignoring ASCII case, with `*` for one component and
 `*.ext` or `name*` for the end or start of one. A leading `/` ties it to the top
 of a Unix file system and `*:` to a Windows drive, so `tmp` or `WinSxS` in any
 other place proves nothing. An entry below a match gets the same guess. If
-several rules match, the one that ends deepest wins, then the longest.
+several rules match, the one that ends deepest wins, then the longest. A match
+that ends within the scan root is dropped: it would be the same for every row.
 
 A wrong guess is worse than none. Broad folders such as `AppData/Local` and
 plain names such as `cache`, `build` or `target` get no guess, and only what
