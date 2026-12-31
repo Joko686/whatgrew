@@ -1,0 +1,173 @@
+name: Release
+
+# A tag v* builds and publishes. A pull request that changes this workflow, or a
+# manual run, builds and tests the same archives without publishing them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: check version and notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version from Cargo.toml
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Take the release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]] && grep -F "## [$VERSION]" CHANGELOG.md | grep -q Unreleased; then
+            echo "::error::CHANGELOG.md still says Unreleased for $VERSION"
+            exit 1
+          fi
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^(## |\[[^]]+\]:)/ { exit }
+            found
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION"
+            exit 1
+          fi
+          cat notes.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notes
+          path: notes.md
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      # Every runner has the processor of its target, so every binary is tested.
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.check.outputs.version }}
+      # Link the C runtime into the Windows binaries, so they need no redistributable.
+      RUSTFLAGS: ${{ endsWith(matrix.target, '-msvc') && '-C target-feature=+crt-static' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup target add "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+
+      - name: Check that the Linux binary is static
+        if: runner.os == 'Linux'
+        run: |
+          headers=$(readelf --program-headers --dynamic "target/$TARGET/release/whatgrew")
+          if grep -E 'INTERP|NEEDED' <<< "$headers"; then
+            echo "::error::The binary needs shared libraries"
+            exit 1
+          fi
+
+      - name: Smoke test
+        run: python .github/scripts/smoke.py "target/$TARGET/release/whatgrew${{ runner.os == 'Windows' && '.exe' || '' }}" "$VERSION"
+
+      - name: Pack
+        env:
+          BINARY: whatgrew${{ runner.os == 'Windows' && '.exe' || '' }}
+          FORMAT: ${{ runner.os == 'Windows' && 'zip' || 'gztar' }}
+        run: |
+          name="whatgrew-v$VERSION-$TARGET"
+          mkdir -p "stage/$name" dist
+          cp "target/$TARGET/release/$BINARY" README.md LICENSE "stage/$name/"
+          python -c 'import shutil, sys; shutil.make_archive("dist/" + sys.argv[1], sys.argv[2], "stage", sys.argv[1])' "$name" "$FORMAT"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum whatgrew-* > SHA256SUMS
+          cat SHA256SUMS
+          [[ $(wc -l < SHA256SUMS) -eq 6 ]]
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: checksums
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the build provenance attestation.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
