@@ -68,7 +68,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             } else if listing.entries.is_empty() {
                 print("no snapshots yet\n")?;
             } else {
-                print(&report::snapshots(&listing.entries, &style(Color::Auto, false)))?;
+                print(&report::snapshots(&listing.entries, &style(&View::default())))?;
             }
             Ok(done)
         }
@@ -128,8 +128,7 @@ fn check(args: Check) -> Result<ExitCode> {
         if args.view.json {
             print(&report::json(&comparison))?;
         } else {
-            let mut text =
-                report::baseline(&comparison, &style(args.view.color, args.view.skipped));
+            let mut text = report::baseline(&comparison, &style(&args.view));
             if args.no_save {
                 text += "\n  There is no snapshot to compare with, and --no-save stored none.\n";
             } else {
@@ -157,7 +156,7 @@ fn watch(args: Check) -> Result<ExitCode> {
     let text = if args.view.json {
         report::json(&comparison)
     } else {
-        let style = style_for(args.view.color, args.view.skipped, io::stderr().is_terminal());
+        let style = style_for(&args.view, io::stderr().is_terminal());
         format!("\n{}", report::text(&comparison, now_ms(), &style))
     };
     io::stderr().write_all(text.as_bytes()).map_err(|e| Error::io("write to", "stderr", e))?;
@@ -229,20 +228,20 @@ fn show(comparison: &Comparison, view: &View) -> Result<()> {
     if view.json {
         return print(&report::json(comparison));
     }
-    print(&report::text(comparison, now_ms(), &style(view.color, view.skipped)))
+    print(&report::text(comparison, now_ms(), &style(view)))
 }
 
 fn now_ms() -> i64 {
     ZonedDateTime::now().timestamp().as_millisecond()
 }
 
-fn style(color: Color, list_skipped: bool) -> Style {
-    style_for(color, list_skipped, io::stdout().is_terminal())
+fn style(view: &View) -> Style {
+    style_for(view, io::stdout().is_terminal())
 }
 
-fn style_for(color: Color, list_skipped: bool, terminal: bool) -> Style {
+fn style_for(view: &View, terminal: bool) -> Style {
     let unwanted = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    let color = match color {
+    let color = match view.color {
         Color::Always => true,
         Color::Never => false,
         Color::Auto => terminal && !unwanted && supports_ansi(),
@@ -250,7 +249,7 @@ fn style_for(color: Color, list_skipped: bool, terminal: bool) -> Style {
     let measured = if terminal { crossterm::terminal::size().ok() } else { None };
     let width = measured.map_or(100, |(columns, _)| usize::from(columns));
     // Beyond this, the eye loses the line between number and path.
-    Style { color, width: width.clamp(30, 140), list_skipped }
+    Style { color, width: width.clamp(30, 140), list_skipped: view.skipped, hints: view.hints }
 }
 
 #[cfg(windows)]

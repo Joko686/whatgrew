@@ -47,6 +47,8 @@ struct Row {
     likely_moved_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     likely_cause: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    likely_cause_hint: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -140,5 +142,6 @@ fn row(root: &str, c: &Change) -> Row {
         after_files: c.after.files,
         likely_moved_from: c.moved_from.as_ref().map(|p| p.below(root)),
         likely_cause: c.cause.map(|c| c.label),
+        likely_cause_hint: c.cause.map(|c| c.hint),
     }
 }

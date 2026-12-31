@@ -19,6 +19,8 @@ pub struct Style {
     pub width: usize,
     /// List skipped folders instead of only counting them.
     pub list_skipped: bool,
+    /// Explain likely causes below their rows.
+    pub hints: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -200,6 +202,26 @@ fn line(
         let _ = writeln!(out, "{text}{}", clip(&path, room));
         let _ = writeln!(out, "{:used$}{}", "", style.paint(Paint::Dim, &clip(&notes, room)));
     }
+    if let Some(cause) = change.cause.filter(|_| style.hints) {
+        for text in wrap(cause.hint, room) {
+            let _ = writeln!(out, "{:used$}{}", "", style.paint(Paint::Dim, &text));
+        }
+    }
+}
+
+/// Breaks text between words. A word that is too long gets clipped.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.width() + 1 + word.width() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(clip(word, width)),
+        }
+    }
+    lines
 }
 
 /// Always ten columns wide, in steps of an eighth of a column.
@@ -329,7 +351,10 @@ mod tests {
         };
         let mut packages =
             change(&["projects", "shop", "node_modules"], 0, 2 * GIB, ChangeKind::Appeared);
-        packages.cause = Some(Cause { label: "npm packages", hint: "" });
+        packages.cause = Some(Cause {
+            label: "npm packages",
+            hint: "Packages of one project, removed by `npm prune`.",
+        });
         let mut cache = change(&[".cache"], GIB, 2 * GIB, ChangeKind::Grew);
         cache.scope = Scope::Rest;
         cache.delta = (GIB / 2) as i64;
@@ -349,7 +374,7 @@ mod tests {
     }
 
     fn plain(width: usize) -> Style {
-        Style { color: false, width, list_skipped: false }
+        Style { color: false, width, list_skipped: false, hints: false }
     }
 
     #[test]
@@ -388,6 +413,7 @@ mod tests {
         for width in 30..140 {
             let mut style = plain(width);
             style.list_skipped = true;
+            style.hints = true;
             for text in [comparison(&sample(), 0, &style), baseline(&sample(), &style)] {
                 for line in text.lines() {
                     let fixed = ["Nothing changed", "Not real", "GiB ->", "in 1 file"];
@@ -397,6 +423,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hints_only_on_request() {
+        let mut style = plain(80);
+        assert!(!comparison(&sample(), 0, &style).contains("Packages of one"));
+        style.hints = true;
+        assert!(comparison(&sample(), 0, &style).contains("Packages of one"));
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("incomprehensible", 7), ["in…ible"]);
     }
 
     #[test]

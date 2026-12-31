@@ -46,14 +46,20 @@ fn every_rule_is_short_and_reachable() {
 fn the_scan_root_is_part_of_the_path() {
     let expected = Some("npm packages");
     assert_eq!(label("/", "home/demo/app/node_modules", Kind::Dir), expected);
-    assert_eq!(label("/home/demo/app/node_modules", "", Kind::Dir), expected);
-    assert_eq!(label("/home/demo/app/node_modules/", "left-pad", Kind::Dir), expected);
     assert_eq!(label(r"C:\dev\app", "node_modules", Kind::Dir), expected);
-    assert_eq!(label(r"C:\dev\app\node_modules", "", Kind::Dir), expected);
-    assert_eq!(label(r"\\?\C:\dev\node_modules", "x", Kind::Dir), expected);
+    assert_eq!(label(r"\\?\C:\dev", "node_modules/x", Kind::Dir), expected);
     assert_eq!(label("/home/demo/.cargo", "registry", Kind::Dir), Some("cargo registry"));
     assert_eq!(label("/home/demo", "", Kind::Dir), None);
     assert_eq!(label("", "", Kind::Dir), None);
+}
+
+#[test]
+fn what_is_true_for_every_row_is_no_guess() {
+    assert_eq!(label("/tmp", "x", Kind::Dir), None);
+    assert_eq!(label("/home/demo/app/node_modules", "", Kind::Dir), None);
+    assert_eq!(label("/home/demo/app/node_modules/", "left-pad", Kind::Dir), None);
+    // A match further down still says something.
+    assert_eq!(label("/tmp", "app/node_modules", Kind::Dir), Some("npm packages"));
 }
 
 #[test]
