@@ -1,5 +1,11 @@
 //! The interactive view: a growth timeline and the changes behind it.
 
+#[cfg(test)]
+mod testing;
+// Until the view uses it.
+#[allow(dead_code)]
+mod timeline;
+
 use crate::diff::DiffOptions;
 use crate::snapshot::Store;
 use crate::{Error, Result};
