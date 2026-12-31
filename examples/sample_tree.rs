@@ -4,6 +4,7 @@
 //! ```text
 //! cargo run --release --example sample_tree -- home DIR      a small home folder
 //! cargo run --release --example sample_tree -- week DIR      one week later
+//! cargo run --release --example sample_tree -- day DIR N     only day N of it
 //! cargo run --release --example sample_tree -- files DIR N   N small files
 //! ```
 //!
@@ -24,12 +25,15 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         ["home", dir] => new_folder(dir).and_then(|dir| home(&dir)),
-        ["week", dir] => week(Path::new(dir)),
+        ["week", dir] => (1..=7).try_for_each(|n| day(Path::new(dir), n)),
+        ["day", dir, n] => day(Path::new(dir), n.parse().unwrap_or(0)),
         ["files", dir, count] => match count.parse() {
             Ok(count) => new_folder(dir).and_then(|dir| files(&dir, count)),
             Err(_) => Err(io::Error::other(format!("'{count}' is not a number"))),
         },
-        _ => Err(io::Error::other("usage: sample_tree home DIR | week DIR | files DIR N")),
+        _ => Err(io::Error::other(
+            "usage: sample_tree home DIR | week DIR | day DIR N | files DIR N",
+        )),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -64,24 +68,39 @@ fn home(dir: &Path) -> io::Result<()> {
     many(dir, cache, 0..300, 500 * KIB, &mut random)
 }
 
-/// What a week of work does to it.
-fn week(dir: &Path) -> io::Result<()> {
-    if !dir.join("projects/shop/src").is_dir() {
-        return Err(io::Error::other("run 'home' on this folder first"));
+/// What one day of work does to it. The days have to follow each other.
+fn day(dir: &Path, day: u64) -> io::Result<()> {
+    let done = |day| match day {
+        0 => dir.join("projects/shop/src").is_dir(),
+        day => fs::metadata(dir.join("projects/api/server.log"))
+            .is_ok_and(|log| log.len() == day * 30 * MIB),
+    };
+    if !(1..=7).contains(&day) || !done(day - 1) {
+        return Err(io::Error::other("run 'home' first, then every day from 1 to 7"));
     }
-    let mut random = Random(2);
-    write(dir, "AppData/Local/Docker/wsl/disk/docker_data.vhdx", 3300 * MIB)?;
-    write(dir, "projects/api/server.log", 210 * MIB)?;
-    many(dir, "projects/api/target/debug/deps", 150..410, 1800 * KIB, &mut random)?;
-    for package in 0..220 {
-        let package = format!("projects/shop/node_modules/package-{package:03}/dist");
-        many(dir, &package, 0..12, 160 * KIB, &mut random)?;
-    }
+    let mut random = Random(1 + day);
+    let disk = [2000, 2000, 2350, 2350, 2900, 3150, 3300][day as usize - 1];
+    write(dir, "AppData/Local/Docker/wsl/disk/docker_data.vhdx", disk * MIB)?;
+    let deps = 150 + (day - 1) * 36..150 + day * 36;
+    many(dir, "projects/api/target/debug/deps", deps, 1800 * KIB, &mut random)?;
     let cache = "AppData/Local/Google/Chrome/User Data/Default/Cache/Cache_Data";
-    many(dir, cache, 300..700, 500 * KIB, &mut random)?;
-    fs::remove_file(dir.join("Downloads/ubuntu-26.04-desktop-amd64.iso"))?;
-    fs::create_dir_all(dir.join("Archive"))?;
-    fs::rename(dir.join("Pictures/2025"), dir.join("Archive/2025"))
+    many(dir, cache, 300 + (day - 1) * 60..300 + day * 60, 500 * KIB, &mut random)?;
+    match day {
+        3 => {
+            for package in 0..220 {
+                let package = format!("projects/shop/node_modules/package-{package:03}/dist");
+                many(dir, &package, 0..12, 160 * KIB, &mut random)?;
+            }
+        }
+        4 => fs::remove_file(dir.join("Downloads/ubuntu-26.04-desktop-amd64.iso"))?,
+        6 => {
+            fs::create_dir_all(dir.join("Archive"))?;
+            fs::rename(dir.join("Pictures/2025"), dir.join("Archive/2025"))?;
+        }
+        _ => {}
+    }
+    // Last, because it says which day it is.
+    write(dir, "projects/api/server.log", day * 30 * MIB)
 }
 
 /// Many small files in folders of different size and depth.
