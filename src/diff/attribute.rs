@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use super::ledger::{Ledger, Told, within_range};
 use super::rows::{Limits, Picked, choose};
 use super::{Change, ChangeKind, DeltaTree, DiffOptions, Report, Scope};
+use super::visibility;
 use crate::model::RelPath;
 
 /// Picks the entries that explain the difference. `docs/design.md` describes
@@ -10,6 +11,8 @@ use crate::model::RelPath;
 pub fn attribute(tree: &DeltaTree, options: &DiffOptions) -> Report {
     let tree = &*within_range(tree);
     let mut ledger = Ledger::new(tree);
+    visibility::settle_unseen(&mut ledger);
+    visibility::settle_incomplete(&mut ledger);
     ledger.fold_events();
 
     let limits = Limits { min: options.min, top: options.top, root: false };

@@ -4,6 +4,7 @@ mod attribute;
 mod ledger;
 mod merge;
 mod rows;
+mod visibility;
 
 pub use attribute::attribute;
 pub use merge::{DeltaNode, DeltaTree, Side};
