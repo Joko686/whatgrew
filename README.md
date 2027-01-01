@@ -49,6 +49,22 @@ pass `C:\` or `/`.
 `--since` takes an age (`12h`, `7d`), a date (`2026-12-01`), `first`, or an id
 from `whatgrew list`. `whatgrew --help` explains all options.
 
+With a command after `--`, whatgrew scans the folder before and after it, and stores
+no snapshot. Here a small sample archive is unpacked. The lines `...` stand for the
+folder, the time and the free space:
+
+<!-- redtape files=docs/example -->
+```console
+$ whatgrew . -- tar -xzf shop.tar.gz
+...
+  +21.2 MiB   24.0 KiB -> 21.2 MiB
+...
+
+  +15.0 MiB  ██████████         new  node_modules  likely npm packages
+   +6.0 MiB  ████               new  public
+ +192.0 KiB  in smaller changes elsewhere
+```
+
 `whatgrew view` shows every snapshot as a column. Pick any two of them and see what
 happened in between, or press Tab and walk through the folders.
 
@@ -149,8 +165,9 @@ cargo run --release --example sample_tree -- week DIR   # the same, a week later
 ```
 
 The images above are real output on this sample, drawn by
-[a workflow](.github/workflows/demo.yml). The format of the snapshots is described
-in [docs/snapshot-format.md](docs/snapshot-format.md).
+[a workflow](.github/workflows/demo.yml). The example with `tar` runs on every change,
+and [redtape](https://github.com/Joko686/redtape) compares its output. The format of
+the snapshots is described in [docs/snapshot-format.md](docs/snapshot-format.md).
 
 ## License
 
