@@ -5,6 +5,10 @@
 Builds whatgrew and examples/sample_tree.rs, installs dust and dua into a
 temporary folder, creates a tree per size and prints Markdown tables. The
 temporary folder is deleted at the end. Only the standard library is needed.
+
+To see whether a change made scanning slower, keep the program built before it:
+
+    python scripts/bench.py --only-whatgrew --baseline OLD_WHATGREW
 """
 
 import argparse
@@ -46,6 +50,12 @@ def arguments():
     parser.add_argument(
         "--tools", help="cargo install --root that already has dust and dua"
     )
+    parser.add_argument(
+        "--only-whatgrew", action="store_true", help="do not install or run dust and dua"
+    )
+    parser.add_argument(
+        "--baseline", help="an older whatgrew to measure in turns with this one"
+    )
     return parser.parse_args()
 
 
@@ -58,7 +68,7 @@ def prepare(args, work):
     release = Path(json.loads(metadata)["target_directory"], "release")
 
     tools = Path(args.tools) if args.tools else work / "tools"
-    if not args.tools:
+    if not args.tools and not args.only_whatgrew:
         log("installing dust and dua")
         environment = dict(os.environ, CARGO_TARGET_DIR=str(work / "tools-target"))
         install = ["cargo", "install", "--locked", "--quiet", "--root", str(tools)]
@@ -67,11 +77,14 @@ def prepare(args, work):
     programs = {
         "whatgrew": release / f"whatgrew{EXE}",
         "sample_tree": release / "examples" / f"sample_tree{EXE}",
-        "dust": tools / "bin" / f"dust{EXE}",
-        "dua": tools / "bin" / f"dua{EXE}",
     }
+    if args.baseline:
+        programs["baseline"] = Path(args.baseline).resolve()
+    if not args.only_whatgrew:
+        programs["dust"] = tools / "bin" / f"dust{EXE}"
+        programs["dua"] = tools / "bin" / f"dua{EXE}"
     # Windows has no du of its own. Those that can be added are not comparable.
-    if os.name != "nt" and shutil.which("du"):
+    if not args.only_whatgrew and os.name != "nt" and shutil.which("du"):
         programs["du"] = Path(shutil.which("du"))
     return {name: str(path) for name, path in programs.items()}
 
@@ -96,16 +109,26 @@ def measure(programs, work, count, rounds):
     empty = work / "no-snapshots"
 
     print(f"### {count:,} files\n")
-    print(totals(programs, tree, data))
+    if "dust" in programs:
+        print(totals(programs, tree, data))
 
     commands = {
         "whatgrew snap": [programs["whatgrew"], "snap", str(tree), "--data", str(data), "-q"],
+        "whatgrew snap --progress json": [
+            programs["whatgrew"], "snap", str(tree), "--data", str(data), "-q",
+            "--progress", "json",
+        ],
         "whatgrew, scan only": [
             programs["whatgrew"], str(tree), "--data", str(empty), "--no-save", "--json", "-q",
         ],
-        "dust": [programs["dust"], "-d", "0", "-P", "-c", str(tree)],
-        "dua": [programs["dua"], "aggregate", str(tree)],
     }  # fmt: skip
+    if "baseline" in programs:
+        commands["whatgrew snap, baseline"] = [
+            programs["baseline"], "snap", str(tree), "--data", str(data), "-q",
+        ]  # fmt: skip
+    if "dust" in programs:
+        commands["dust"] = [programs["dust"], "-d", "0", "-P", "-c", str(tree)]
+        commands["dua"] = [programs["dua"], "aggregate", str(tree)]
     if "du" in programs:
         commands["du"] = [programs["du"], "-s", str(tree)]
 
