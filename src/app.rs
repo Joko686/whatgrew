@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use jiff::ZonedDateTime;
 
-use crate::cli::{Action, Check, Cli, Color, Scan, View};
+use crate::cli::{Action, Check, Cli, Color, ProgressFormat, Scan, View};
 use crate::diff::{Comparison, DiffOptions};
 use crate::interrupt::Shield;
 use crate::model::Snapshot;
-use crate::report::{self, Style};
+use crate::report::{self, Event, Style};
 use crate::scan::{Progress, ScanOptions, canonical_root, scan};
 use crate::since::{self, Since, local_time};
 use crate::snapshot::{Keep, Store};
@@ -31,7 +31,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         None => check(cli.check),
         Some(Action::Snap { path, scan, store }) => {
             let store = Store::open(store.data)?;
-            let snapshot = take(&canonical_root(&path)?, &scan)?;
+            let snapshot = take(&canonical_root(&path)?, &scan, "scan")?;
             let entry = store.save(&snapshot)?;
             if !scan.quiet {
                 print(&format!("stored snapshot {} ({})\n", entry.id, size(entry.file_size)))?;
@@ -118,7 +118,7 @@ fn check(args: Check) -> Result<ExitCode> {
         Some(store.load(entry)?)
     };
 
-    let after = take(&root, &args.scan)?;
+    let after = take(&root, &args.scan, "scan")?;
     if !args.no_save {
         store.save(&after)?;
     }
@@ -148,9 +148,9 @@ fn check(args: Check) -> Result<ExitCode> {
 /// `whatgrew PATH -- COMMAND`: scan, run, scan, compare. Stores nothing.
 fn watch(args: Check) -> Result<ExitCode> {
     let root = canonical_root(&args.path)?;
-    let before = take(&root, &args.scan)?;
+    let before = take(&root, &args.scan, "scan-before")?;
     let status = spawn(&args.command)?;
-    let after = take(&root, &args.scan)?;
+    let after = take(&root, &args.scan, "scan-after")?;
     let comparison = Comparison::new(&before, &after, &options(&args.view));
     // The command owns standard output, so the report must not mix with it.
     let text = if args.view.json {
@@ -182,35 +182,73 @@ fn exit_code(status: std::process::ExitStatus) -> ExitCode {
     }
 }
 
-/// Scans with a progress line on standard error if someone is watching.
-fn take(root: &Path, args: &Scan) -> Result<Snapshot> {
+/// Scans and says on standard error how far it is: to a program that asked
+/// with `--progress`, otherwise to someone watching a terminal. `name` tells a
+/// program which scan this is.
+fn take(root: &Path, args: &Scan, name: &str) -> Result<Snapshot> {
     let options = ScanOptions {
         threads: args.threads.map(usize::from),
         cross_file_systems: args.cross_file_systems,
     };
     let progress = Progress::default();
-    if args.quiet || !io::stderr().is_terminal() {
-        return scan(root, &options, &progress);
-    }
-    let (stop, stopped) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let stopped = stopped;
-            let mut shown = false;
-            while stopped
-                .recv_timeout(Duration::from_millis(120))
-                .is_err_and(|e| e == mpsc::RecvTimeoutError::Timeout)
-            {
-                let files = count(progress.files.load(Relaxed));
-                let bytes = size(progress.bytes.load(Relaxed));
-                eprint!("\r  scanning  {files} files  {bytes}   ");
-                shown = true;
+    match args.progress {
+        Some(ProgressFormat::Json) => {
+            let report = |event, message: &str| {
+                let done = progress.files.load(Relaxed);
+                let line = report::progress_line(event, name, done, None, message);
+                // A program that stopped listening does not stop the scan.
+                let _ = io::stderr().write_all(line.as_bytes());
+            };
+            report(Event::Started, &format!("scanning {}", root.display()));
+            // At most ten steps a second.
+            let every = Duration::from_millis(100);
+            let result = ticking(
+                every,
+                || report(Event::Step, &so_far(&progress)),
+                || scan(root, &options, &progress),
+            );
+            if result.is_ok() {
+                report(Event::Finished, &so_far(&progress));
             }
+            result
+        }
+        None if args.quiet || !io::stderr().is_terminal() => scan(root, &options, &progress),
+        None => {
+            let mut shown = false;
+            let result = ticking(
+                Duration::from_millis(120),
+                || {
+                    let files = count(progress.files.load(Relaxed));
+                    let bytes = size(progress.bytes.load(Relaxed));
+                    eprint!("\r  scanning  {files} files  {bytes}   ");
+                    shown = true;
+                },
+                || scan(root, &options, &progress),
+            );
             if shown {
                 eprint!("\r{:60}\r", "");
             }
+            result
+        }
+    }
+}
+
+fn so_far(progress: &Progress) -> String {
+    let files = count(progress.files.load(Relaxed));
+    format!("{files} files, {}", size(progress.bytes.load(Relaxed)))
+}
+
+/// Runs `work` and calls `tick` on another thread, once per `every`, until it
+/// is done.
+fn ticking<T>(every: Duration, mut tick: impl FnMut() + Send, work: impl FnOnce() -> T) -> T {
+    let (stop, stopped) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            while stopped.recv_timeout(every) == Err(mpsc::RecvTimeoutError::Timeout) {
+                tick();
+            }
         });
-        let result = scan(root, &options, &progress);
+        let result = work();
         drop(stop);
         result
     })

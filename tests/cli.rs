@@ -1,10 +1,13 @@
 //! Runs the real program on small folder trees.
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use serde_json::Value;
+use whatgrew::snapshot::Store;
 
 const MIB: usize = 1024 * 1024;
 
@@ -191,4 +194,106 @@ fn mistakes_are_explained() {
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("whatgrew: "), "{args:?}");
         assert!(!s.data.exists(), "{args:?} must not store anything");
     }
+}
+
+fn progress_lines(stderr: &[u8]) -> Vec<Value> {
+    let text = std::str::from_utf8(stderr).unwrap();
+    text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+}
+
+#[test]
+fn reports_progress_as_json_lines() {
+    let s = Sandbox::new();
+    s.write("a/one", 10);
+    s.write("b/two", 2 * MIB);
+
+    let out = s.run(&["--json", "--progress", "json", "--quiet"]);
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let lines = progress_lines(&out.stderr);
+    assert_eq!(lines.len(), String::from_utf8_lossy(&out.stderr).lines().count());
+    let (first, last) = (&lines[0], lines.last().unwrap());
+    assert_eq!(first["event"], "started");
+    assert_eq!(first["done"], 0);
+    assert_eq!(last["event"], "finished");
+    assert_eq!(last["done"], report["to"]["files"]);
+    for line in &lines {
+        assert_eq!(line["name"], "scan");
+        assert_eq!(line.get("total"), Some(&Value::Null));
+        assert!(line["message"].is_string(), "{line}");
+    }
+
+    // Both scans around a command have a name of their own.
+    let exe = env!("CARGO_BIN_EXE_whatgrew");
+    let out = s.run(&["--progress", "json", "--", exe, "--version"]);
+    let finished: Vec<Value> = progress_lines(&out.stderr)
+        .into_iter()
+        .filter(|line| line["event"] == "finished")
+        .map(|line| line["name"].clone())
+        .collect();
+    assert_eq!(finished, ["scan-before", "scan-after"]);
+}
+
+/// Enough folders that a scan is still running when its first line arrives.
+fn many_folders() -> Sandbox {
+    let s = Sandbox::new();
+    for i in 0..2000 {
+        let folder = s.tree.join(format!("{}/{i}", i % 40));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("file"), "x").unwrap();
+    }
+    s
+}
+
+/// Reads and checks every byte of every stored snapshot.
+fn intact_snapshots(s: &Sandbox) -> usize {
+    let store = Store::open(Some(s.data.clone())).unwrap();
+    let listing = store.list(None).unwrap();
+    assert!(listing.damaged.is_empty(), "{:?}", listing.damaged);
+    for entry in &listing.entries {
+        assert_eq!(store.load(entry).unwrap().meta.stats.dirs, 2041, "a part of a scan");
+    }
+    listing.entries.len()
+}
+
+/// Ctrl+C and a program that ends its child, at different points of a run.
+#[test]
+fn a_stopped_scan_leaves_no_half_snapshot() {
+    let s = many_folders();
+    let (mut stored, mut stopped_before_saving) = (0, 0);
+    for attempt in 0..16 {
+        let mut command = s.command(&["snap", "--progress", "json"]);
+        let mut child = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap());
+        let mut first = String::new();
+        lines.read_line(&mut first).unwrap();
+        assert!(first.contains("started"), "{first}");
+
+        // From right after the start to long after the end of a small scan.
+        std::thread::sleep(Duration::from_millis(attempt * attempt));
+        if cfg!(unix) && attempt % 2 == 1 {
+            let pid = child.id().to_string();
+            // Fails if the scan has ended already, which is fine.
+            Command::new("kill").args(["-INT", &pid]).status().unwrap();
+        } else {
+            child.kill().unwrap();
+        }
+        child.wait().unwrap();
+
+        let now = intact_snapshots(&s);
+        stopped_before_saving += usize::from(now == stored);
+        stored = now;
+    }
+    assert!(stopped_before_saving > 0, "no run was stopped in time");
+}
+
+#[test]
+fn finishes_if_the_listening_program_goes_away() {
+    let s = many_folders();
+    let mut command = s.command(&["snap", "--progress", "json"]);
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    assert!(child.wait().unwrap().success());
+    assert_eq!(intact_snapshots(&s), 1);
 }

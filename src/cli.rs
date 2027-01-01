@@ -171,6 +171,16 @@ pub struct Scan {
     /// Do not show progress
     #[arg(short, long)]
     pub quiet: bool,
+
+    /// Report progress to a program: one JSON object per line on standard
+    /// error, also with --quiet
+    #[arg(long, value_name = "FORMAT")]
+    pub progress: Option<ProgressFormat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ProgressFormat {
+    Json,
 }
 
 #[derive(Clone, Debug, Args)]

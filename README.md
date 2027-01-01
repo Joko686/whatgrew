@@ -76,6 +76,10 @@ whatgrew /srv --fail-over 5GiB || echo "/srv grew by more than 5 GiB"
 With `whatgrew PATH -- COMMAND` you get the exit code of the command, and the
 report goes to standard error.
 
+A program that shows the progress of a scan, such as a graphical front end, adds
+`--progress json`. [docs/json.md](docs/json.md) describes those lines and the
+fields of the reports.
+
 ## How it works
 
 - **Real sizes.** whatgrew counts the space that files occupy on the disk. That
