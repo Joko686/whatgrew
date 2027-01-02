@@ -261,6 +261,51 @@ fn damaged_snapshots_are_reported_and_skipped() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("damaged"));
 }
 
+/// Takes away the last byte, so that only reading everything shows the damage.
+fn damage(s: &Sandbox, id: &Value) {
+    let path = s.data.join(format!("{}.wgs", id.as_str().unwrap()));
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+}
+
+#[test]
+fn compares_with_an_older_snapshot_if_the_newest_is_damaged() {
+    let s = Sandbox::new();
+    s.write("a", 2 * MIB);
+    s.ok(&["snap"]);
+    s.write("b", 3 * MIB);
+    s.ok(&["snap"]);
+    let list = s.json(&["list", "--json"]);
+    damage(&s, &list[1]["id"]);
+
+    // Whoever names a snapshot gets this one or none.
+    let out = s.run(&["--since", list[1]["id"].as_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("damaged"), "{out:?}");
+    assert_eq!(s.json(&["list", "--json"]).as_array().unwrap().len(), 2, "stored nothing");
+
+    for args in [&["--json", "--no-save"][..], &["--json", "--no-save", "--since", "0m"]] {
+        let out = s.run(args);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("damaged"), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["from"]["created"], list[0]["created"]);
+        assert!(ends_with(&report["changes"][0]["path"], "b"), "{report}");
+    }
+}
+
+#[test]
+fn starts_again_if_every_snapshot_is_damaged() {
+    let s = Sandbox::new();
+    s.write("a", 2 * MIB);
+    s.ok(&["snap"]);
+    damage(&s, &s.json(&["list", "--json"])[0]["id"]);
+    assert!(s.ok(&[]).contains("first snapshot"));
+    let out = s.run(&[]);
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty(), "the new snapshot is the newest one: {out:?}");
+}
+
 #[test]
 fn the_view_needs_a_terminal() {
     let s = Sandbox::new();

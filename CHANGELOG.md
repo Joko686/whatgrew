@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The report is printed even if the snapshot cannot be stored, for example on a
   full disk. A warning and exit code 1 tell about the failure, or exit code 3 if
   `--fail-over` was exceeded.
+- A damaged newest snapshot no longer makes every run fail. whatgrew warns and
+  compares with the next older one that is intact. A snapshot chosen by its id
+  still has to be readable.
 
 ## [0.2.0] - 2027-01-01
 

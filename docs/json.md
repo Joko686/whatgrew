@@ -79,6 +79,9 @@ Each row of `changes` and `uncertain`:
 | `likely_moved_from` | only if it looks moved |
 | `likely_cause`, `likely_cause_hint` | only if the path suggests a program |
 
+If the snapshot to compare with is damaged, a line on standard error says so and
+the next older intact one is used. `from.created` tells which one it was.
+
 The first run on a folder has nothing to compare with. Its report compares with
 an empty folder, and `from.created` equals `to.created`.
 
