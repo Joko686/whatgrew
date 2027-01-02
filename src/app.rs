@@ -135,9 +135,9 @@ fn answer(before: Option<&Snapshot>, after: &Snapshot, args: &Check) -> Result<b
         if args.view.json {
             print(&report::json(&comparison))?;
         } else {
-            let mut text = report::baseline(&comparison, &style(&args.view));
+            let mut text = report::baseline(&comparison, !args.no_save, &style(&args.view));
             if args.no_save {
-                text += "\n  There is no snapshot to compare with, and --no-save stored none.\n";
+                text += "\n  No snapshot was stored, because of --no-save.\n";
             } else {
                 text += "\n  Run whatgrew here again later to see what grew.\n";
             }

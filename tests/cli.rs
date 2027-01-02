@@ -145,6 +145,15 @@ fn fail_over_sets_the_exit_code() {
 }
 
 #[test]
+fn a_first_report_says_if_nothing_was_stored() {
+    let s = Sandbox::new();
+    s.write("a", 2 * MIB);
+    let text = s.ok(&["--no-save"]);
+    assert!(text.contains("2.0 MiB") && text.contains("--no-save"), "{text}");
+    assert!(!text.contains("first snapshot"), "{text}");
+}
+
+#[test]
 fn lists_diffs_and_prunes_snapshots() {
     let s = Sandbox::new();
     for size in [2, 4, 8] {

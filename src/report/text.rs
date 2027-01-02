@@ -42,9 +42,11 @@ pub fn comparison(c: &Comparison, now_ms: i64, style: &Style) -> String {
 }
 
 /// The first run has nothing to compare with, so it shows where the space is.
-/// `c` compares the emptied tree with the real one.
-pub fn baseline(c: &Comparison, style: &Style) -> String {
-    let mut lines = title(&c.to, "first snapshot", style);
+/// `c` compares the emptied tree with the real one, `stored` says whether later
+/// runs can compare with it.
+pub fn baseline(c: &Comparison, stored: bool, style: &Style) -> String {
+    let note = if stored { "first snapshot" } else { "nothing to compare with" };
+    let mut lines = title(&c.to, note, style);
     lines.extend(space(c, style, true));
     to_text(&lines, style.color)
 }
@@ -403,7 +405,7 @@ mod tests {
             let mut style = plain(width);
             style.list_skipped = true;
             style.hints = true;
-            for text in [comparison(&sample(), 0, &style), baseline(&sample(), &style)] {
+            for text in [comparison(&sample(), 0, &style), baseline(&sample(), false, &style)] {
                 for line in text.lines() {
                     let fixed = ["Nothing changed", "Not real", "GiB ->", "in 1 file"];
                     if !fixed.iter().any(|f| line.contains(f)) {
