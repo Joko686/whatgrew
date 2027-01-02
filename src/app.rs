@@ -17,7 +17,7 @@ use crate::model::Snapshot;
 use crate::report::{self, Event, Style};
 use crate::scan::{Progress, ScanOptions, canonical_root, scan};
 use crate::since::{self, Since, local_time};
-use crate::snapshot::{Keep, Store};
+use crate::snapshot::{Entry, Keep, Store};
 use crate::units::{count, size};
 use crate::{Error, Result, tui};
 
@@ -110,13 +110,7 @@ fn check(args: Check) -> Result<ExitCode> {
     for error in &listing.damaged {
         eprintln!("whatgrew: {error}");
     }
-    let entries = listing.entries;
-    let before = if entries.is_empty() && !matches!(since, Since::Id(_)) {
-        None
-    } else {
-        let entry = since::find(&entries, &since).map_err(Error::Usage)?;
-        Some(store.load(entry)?)
-    };
+    let before = find_before(&store, &listing.entries, &since)?;
 
     let after = take(&root, &args.scan, "scan")?;
     // A full disk is when the answer matters most, so a failure has to wait.
@@ -131,6 +125,15 @@ fn check(args: Check) -> Result<ExitCode> {
         (false, Err(_)) => ExitCode::FAILURE,
         (false, Ok(_)) => ExitCode::SUCCESS,
     })
+}
+
+/// The snapshot to compare with, or nothing if there is none of this folder.
+fn find_before(store: &Store, entries: &[Entry], since: &Since) -> Result<Option<Snapshot>> {
+    if entries.is_empty() && !matches!(since, Since::Id(_)) {
+        return Ok(None);
+    }
+    let entry = since::find(entries, since).map_err(Error::Usage)?;
+    store.load(entry).map(Some)
 }
 
 /// Prints what changed, or where the space is if there is nothing to compare
