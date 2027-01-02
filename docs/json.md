@@ -93,8 +93,12 @@ first: `id`, `root`, the fields of `from` and `to` above, `skipped_folders` and
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | failed |
+| 1 | failed, or the snapshot could not be stored |
 | 2 | wrong usage |
 | 3 | grew by more than `--fail-over` |
+
+If only storing the snapshot fails, standard output still has the complete report,
+and standard error says why. So look for the document before you look at the exit
+code. If the folder also grew by more than `--fail-over`, the exit code is 3.
 
 With `-- COMMAND` the exit code is the one of the command.

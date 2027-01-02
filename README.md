@@ -85,9 +85,12 @@ whatgrew /srv --fail-over 5GiB || echo "/srv grew by more than 5 GiB"
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | failed, for example because the folder does not exist |
+| 1 | failed, for example because the folder does not exist or the snapshot could not be stored |
 | 2 | wrong usage |
 | 3 | grew by more than `--fail-over` |
+
+If only storing the snapshot fails, for example on a full disk, the report is still
+complete. Exit code 3 comes before 1, so `--fail-over` also works then.
 
 With `whatgrew PATH -- COMMAND` you get the exit code of the command, and the
 report goes to standard error.
