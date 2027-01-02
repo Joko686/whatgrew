@@ -15,7 +15,7 @@ use crate::units::parse_size;
 #[command(
     version,
     args_conflicts_with_subcommands = true,
-    after_help = "Exit codes:\n  0  done\n  1  failed\n  2  wrong usage\n  3  grew by more than --fail-over\n\nWith '-- COMMAND' the exit code is the one of the command."
+    after_help = "Exit codes:\n  0  done\n  1  failed, or the snapshot could not be stored\n  2  wrong usage\n  3  grew by more than --fail-over\n\nWith '-- COMMAND' the exit code is the one of the command."
 )]
 pub struct Cli {
     #[command(subcommand)]

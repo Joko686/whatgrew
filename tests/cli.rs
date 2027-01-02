@@ -66,6 +66,43 @@ impl Sandbox {
     }
 }
 
+/// A folder that takes no new files until this is dropped.
+struct WriteProtected(PathBuf);
+
+impl WriteProtected {
+    /// Returns nothing if this user can write everywhere, as root can.
+    fn new(path: &Path) -> Option<Self> {
+        let guard = WriteProtected(path.to_owned());
+        guard.set(true);
+        let probe = path.join("probe");
+        let works = fs::write(&probe, "").is_err();
+        let _ = fs::remove_file(probe);
+        works.then_some(guard)
+    }
+
+    #[cfg(unix)]
+    fn set(&self, protected: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if protected { 0o500 } else { 0o700 };
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn set(&self, protected: bool) {
+        // S-1-1-0 is "Everyone" in any language, WD is the right to add files.
+        let change: &[&str] =
+            if protected { &["/deny", "*S-1-1-0:(WD)"] } else { &["/remove:d", "*S-1-1-0"] };
+        let out = Command::new("icacls").arg(&self.0).args(change).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+impl Drop for WriteProtected {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 fn ends_with(value: &Value, tail: &str) -> bool {
     Path::new(value.as_str().unwrap()).ends_with(tail)
 }
@@ -142,6 +179,57 @@ fn fail_over_sets_the_exit_code() {
     s.write("b", 3 * MIB);
     assert_eq!(s.run(&["--no-save", "--fail-over", "1MiB"]).status.code(), Some(3));
     assert_eq!(s.run(&["--no-save", "--fail-over", "1GiB"]).status.code(), Some(0));
+}
+
+#[test]
+fn a_failed_save_does_not_lose_the_report() {
+    let s = Sandbox::new();
+    s.write("a", 10);
+    s.ok(&[]);
+    s.write("b", 3 * MIB);
+    let Some(_guard) = WriteProtected::new(&s.data) else {
+        return eprintln!("skipped: this user can write everywhere");
+    };
+
+    let out = s.run(&["--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(ends_with(&report["changes"][0]["path"], "b"), "{report}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.starts_with("whatgrew: the snapshot was not stored: "), "{stderr}");
+    assert_eq!(out.status.code(), Some(1));
+
+    let out = s.run(&[]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("new  b"), "{out:?}");
+    assert_eq!(out.status.code(), Some(1));
+
+    // Growth matters most when the disk is full, so its exit code wins.
+    assert_eq!(s.run(&["--fail-over", "1MiB"]).status.code(), Some(3));
+    assert_eq!(s.run(&["--fail-over", "1GiB"]).status.code(), Some(1));
+    assert_eq!(s.run(&["--no-save"]).status.code(), Some(0));
+}
+
+#[test]
+fn a_first_report_says_if_nothing_was_stored() {
+    let s = Sandbox::new();
+    s.write("a", 2 * MIB);
+    let text = s.ok(&["--no-save"]);
+    assert!(text.contains("2.0 MiB") && !text.contains("first snapshot"), "{text}");
+
+    fs::create_dir(&s.data).unwrap();
+    let Some(_guard) = WriteProtected::new(&s.data) else {
+        return eprintln!("skipped: this user can write everywhere");
+    };
+    let out = s.run(&[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("2.0 MiB") && text.contains("could not be stored"), "{text}");
+    assert!(!text.contains("first snapshot") && !text.contains("again later"), "{text}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the snapshot was not stored"));
+    assert_eq!(out.status.code(), Some(1));
+
+    let out = s.run(&["--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["to"]["files"], 1);
+    assert_eq!(out.status.code(), Some(1));
 }
 
 #[test]

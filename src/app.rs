@@ -101,7 +101,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
 
 /// The default command: scan, compare, store.
 fn check(args: Check) -> Result<ExitCode> {
-    let store = Store::open(args.store.data)?;
+    let store = Store::open(args.store.data.clone())?;
     let root = canonical_root(&args.path)?;
     let since = since::parse(&args.since, &ZonedDateTime::now()).map_err(Error::Usage)?;
 
@@ -119,30 +119,46 @@ fn check(args: Check) -> Result<ExitCode> {
     };
 
     let after = take(&root, &args.scan, "scan")?;
-    if !args.no_save {
-        store.save(&after)?;
+    // A full disk is when the answer matters most, so a failure has to wait.
+    let saved = if args.no_save { Ok(None) } else { store.save(&after).map(Some) };
+    let stored = matches!(saved, Ok(Some(_)));
+    let answered = answer(before.as_ref(), &after, stored, &args);
+    if let Err(error) = &saved {
+        eprintln!("whatgrew: the snapshot was not stored: {error}");
     }
+    Ok(match (answered?, saved) {
+        (true, _) => GREW_TOO_MUCH.into(),
+        (false, Err(_)) => ExitCode::FAILURE,
+        (false, Ok(_)) => ExitCode::SUCCESS,
+    })
+}
+
+/// Prints what changed, or where the space is if there is nothing to compare
+/// with. `stored` says whether later runs can compare with `after`. Returns
+/// whether the growth exceeds `--fail-over`.
+fn answer(before: Option<&Snapshot>, after: &Snapshot, stored: bool, args: &Check) -> Result<bool> {
     let Some(before) = before else {
         let empty = Snapshot { meta: after.meta.clone(), tree: after.tree.emptied() };
-        let comparison = Comparison::new(&empty, &after, &options(&args.view));
+        let comparison = Comparison::new(&empty, after, &options(&args.view));
         if args.view.json {
             print(&report::json(&comparison))?;
         } else {
-            let mut text = report::baseline(&comparison, &style(&args.view));
-            if args.no_save {
-                text += "\n  There is no snapshot to compare with, and --no-save stored none.\n";
+            let mut text = report::baseline(&comparison, stored, &style(&args.view));
+            text += if stored {
+                "\n  Run whatgrew here again later to see what grew.\n"
+            } else if args.no_save {
+                "\n  No snapshot was stored, because of --no-save.\n"
             } else {
-                text += "\n  Run whatgrew here again later to see what grew.\n";
-            }
+                "\n  The snapshot could not be stored.\n"
+            };
             print(&text)?;
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(false);
     };
-    let comparison = Comparison::new(&before, &after, &options(&args.view));
+    let comparison = Comparison::new(before, after, &options(&args.view));
     show(&comparison, &args.view)?;
     let limit = args.fail_over.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
-    let exceeded = limit.is_some_and(|limit| comparison.report.net() > limit);
-    Ok(if exceeded { GREW_TOO_MUCH.into() } else { ExitCode::SUCCESS })
+    Ok(limit.is_some_and(|limit| comparison.report.net() > limit))
 }
 
 /// `whatgrew PATH -- COMMAND`: scan, run, scan, compare. Stores nothing.
