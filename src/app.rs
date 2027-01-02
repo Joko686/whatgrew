@@ -101,7 +101,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
 
 /// The default command: scan, compare, store.
 fn check(args: Check) -> Result<ExitCode> {
-    let store = Store::open(args.store.data)?;
+    let store = Store::open(args.store.data.clone())?;
     let root = canonical_root(&args.path)?;
     let since = since::parse(&args.since, &ZonedDateTime::now()).map_err(Error::Usage)?;
 
@@ -122,9 +122,16 @@ fn check(args: Check) -> Result<ExitCode> {
     if !args.no_save {
         store.save(&after)?;
     }
+    let exceeded = answer(before.as_ref(), &after, &args)?;
+    Ok(if exceeded { GREW_TOO_MUCH.into() } else { ExitCode::SUCCESS })
+}
+
+/// Prints what changed, or where the space is if there is nothing to compare
+/// with. Returns whether the growth exceeds `--fail-over`.
+fn answer(before: Option<&Snapshot>, after: &Snapshot, args: &Check) -> Result<bool> {
     let Some(before) = before else {
         let empty = Snapshot { meta: after.meta.clone(), tree: after.tree.emptied() };
-        let comparison = Comparison::new(&empty, &after, &options(&args.view));
+        let comparison = Comparison::new(&empty, after, &options(&args.view));
         if args.view.json {
             print(&report::json(&comparison))?;
         } else {
@@ -136,13 +143,12 @@ fn check(args: Check) -> Result<ExitCode> {
             }
             print(&text)?;
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(false);
     };
-    let comparison = Comparison::new(&before, &after, &options(&args.view));
+    let comparison = Comparison::new(before, after, &options(&args.view));
     show(&comparison, &args.view)?;
     let limit = args.fail_over.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
-    let exceeded = limit.is_some_and(|limit| comparison.report.net() > limit);
-    Ok(if exceeded { GREW_TOO_MUCH.into() } else { ExitCode::SUCCESS })
+    Ok(limit.is_some_and(|limit| comparison.report.net() > limit))
 }
 
 /// `whatgrew PATH -- COMMAND`: scan, run, scan, compare. Stores nothing.
